@@ -1,0 +1,25 @@
+{
+  "name": "bloom-harness",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A gate at the tool-call boundary of agent and workflow runs: a principal-signed mandate in, deterministic clamps on every call, signed hash-chained receipts out, verifiable offline.",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "bin": {
+    "bloom-harness": "bin/bloom-harness.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc -p tsconfig.json",
+    "demo": "node bin/bloom-harness.mjs demo"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "typescript": "5.9.3"
+  }
+}

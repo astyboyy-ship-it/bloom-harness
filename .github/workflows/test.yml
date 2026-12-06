@@ -1,0 +1,23 @@
+# Typechecks, runs the tests and the demo on every OS, on the oldest Node the README names (22.18) and on 24.
+# The conformance test against bloom-exchange (test/canonical.test.ts) skips here: that checkout is not in CI.
+name: test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        node: ["22.18.0", "24"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: node bin/bloom-harness.mjs demo --out harness-demo
