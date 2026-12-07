@@ -61,6 +61,8 @@ const isRuntime = (argv: string[]): boolean => {
 
 class UsageError extends Error {}
 
+const KERNEL_OPTIONS = ["--mandate", "--receipts", "--principal", "--harness", "--revocation", "--json", "--out"];
+
 function parse(argv: string[]): { cmd: string; flags: Map<string, string | true> } {
   const [cmd = "", ...rest] = argv;
   const flags = new Map<string, string | true>();
@@ -70,7 +72,8 @@ function parse(argv: string[]): { cmd: string; flags: Map<string, string | true>
     if (t === "--json") flags.set(t, true);
     else {
       const v = rest[i + 1];
-      if (v === undefined || v.startsWith("--")) throw new UsageError(`${t} needs a value`);
+      // A value may start with "--": a base64url key does, about once in 4,096. Only an option name is not a value.
+      if (v === undefined || v === "--" || KERNEL_OPTIONS.includes(v)) throw new UsageError(`${t} needs a value`);
       flags.set(t, v);
       i++;
     }

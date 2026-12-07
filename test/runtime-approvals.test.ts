@@ -78,6 +78,20 @@ test("bloom-harness approval previews the hook: PowerShell npm test is 412addbe.
   assert.match(cli(["approval", "--tool", "PowerShell", "--command", "npm test"], ws).stdout, /would be allowed \(EXEC_UNAPPROVED approved: approved in a test\)/);
 });
 
+test("an option value may start with --: one generated key in about 4,096 does, and --trust, --boundary-trust and --principal take it", async () => {
+  const { signerFromSeed } = await import("../src/keys.ts");
+  const dash = signerFromSeed("2677bbdb40a220c7be4187229691ae9d470bf8ab9c79fbc6a98c90bf9e9e5923").publicKey;
+  assert.equal(dash, "--uSalG6VVQ7o8-o_M3Dhvpics2vQGWLJ6GLJL8vtoc");
+  const ws = workspace();
+  const fixture = join(import.meta.dirname, "fixtures", "packet-0.2.0", "harness-proof.json");
+  const v = cli(["verify", fixture, "--trust", dash], ws);
+  assert.deepEqual([v.status, /signed by a key that is not in --trust/.test(v.stdout)], [1, true], v.stderr);
+  assert.match(cli(["run", "--boundary-trust", dash, "--", process.execPath, "-e", ""], ws).stderr, /--boundary-trust needs --boundary-proof/);
+  assert.doesNotMatch(cli(["verify", "--mandate", "m.json", "--receipts", "r.jsonl", "--principal", dash], ws).stderr, /needs a value/, "the mandate kernel's parser too");
+  assert.match(cli(["verify", fixture, "--trust", "--json"], ws).stderr, /--trust needs a value/, "an option name is still not a value");
+  assert.match(cli(["verify", "--mandate", "m.json", "--receipts", "r.jsonl", "--principal", "--json"], ws).stderr, /--principal needs a value/);
+});
+
 test("bloom-harness approval agrees with the hook for any tool input, and says what cannot be approved", () => {
   const ws = workspace();
   const dir = openSession(ws);

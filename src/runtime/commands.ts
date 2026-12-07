@@ -31,7 +31,8 @@ function parseArgs(argv: string[], valued: string[], bools: string[] = []): Pars
     if (bools.includes(t)) p.bools.add(t);
     else if (valued.includes(t)) {
       const v = argv[i + 1];
-      if (v === undefined || v.startsWith("--")) throw new UsageError(`${t} needs a value`);
+      // A value may start with "--": a base64url key does, about once in 4,096. Only an option name is not a value.
+      if (v === undefined || v === "--" || valued.includes(v) || bools.includes(v)) throw new UsageError(`${t} needs a value`);
       p.flags.set(t, [...(p.flags.get(t) ?? []), v]);
       i++;
     } else if (t.startsWith("--")) throw new UsageError(`unknown option ${t}`);
