@@ -2,17 +2,236 @@
 
 [![test](https://github.com/astyboyy-ship-it/bloom-harness/actions/workflows/test.yml/badge.svg)](https://github.com/astyboyy-ship-it/bloom-harness/actions/workflows/test.yml)
 
-A gate at the tool-call boundary of agent and workflow runs. A principal signs a **mandate** saying what one run
-may do. The harness checks every tool call against it with deterministic **clamps** before the call runs. It
-writes signed, hash-chained **receipts** of each decision and each result, and anyone can **verify** a run
-offline from the mandate and the receipts alone. Nothing the agent says about its own run is an input.
+A gate at the tool-call boundary of agent and workflow runs. It has two layers:
 
-It has no runtime dependencies (Node built-ins only), no model calls and no network access.
+- **The runtime boundary** wraps a coding agent's session. Before each tool call, `check-action` decides it against
+  `bloom.policy.json`: the same file `bloom-boundary check` reads. A call that touches a shell, a credential file,
+  an undeclared host or the gate's own files is blocked before it runs. So is egress after the session has read
+  private or untrusted input. Budgets and loop breakers end a runaway session, and every error blocks. At the end
+  the session is signed into a packet that anyone can check offline. [Details below](#runtime-boundary).
+- **The mandate kernel** is for agents you build yourself. A principal signs a **mandate** saying what one run may
+  do, deterministic **clamps** check every call against it, and signed, hash-chained **receipts** record each
+  decision and result. A run can be **verified** offline from the mandate and the receipts alone.
+
+In both, nothing the agent says about its own run is an input. Neither has runtime dependencies (Node built-ins
+only), model calls or network access.
 
 ```sh
-npm ci
-node bin/bloom-harness.mjs demo     # a refund agent under a mandate, its receipts, and three forgeries caught
+node bin/bloom-harness.mjs demo runtime   # runtime boundary: a scripted agent, its signed packet, four forgeries refused
+node bin/bloom-harness.mjs demo           # mandate kernel: a refund agent, its receipts, three forgeries caught
 ```
+
+Both demos need only Node 22.18 or newer: nothing to install.
+
+## Runtime boundary
+
+Three Bloom tools cover three moments of an agent's change. Each signs under its own domain, and each verifier
+refuses the other two tools' files.
+
+| Tool | When | What it checks | What it signs |
+|---|---|---|---|
+| [bloom-boundary](https://github.com/astyboyy-ship-it/bloom-boundary-kit/tree/feat/posture-gate) | before the session | the workspace's agent tool configuration: what can run code, reach the network or read secrets, and how it is gated | `boundary-proof.json` |
+| **bloom-harness** (this) | during the session | each tool call, against the same `bloom.policy.json`, the session's taint and its budgets | `harness-proof.json` |
+| [bloom-gate](https://github.com/astyboyy-ship-it/bloom-gate/tree/feat/attest) | after the change | that the tests really pass, on a clean tree | a gate attestation |
+
+The posture check and the attestation are on those repositories' `feat/posture-gate` and `feat/attest` branches.
+
+### Wiring it into Claude Code
+
+1. Write a `bloom.policy.json` in the schema `bloom-boundary-policy/1`. The harness adds no fields to it.
+   ```json
+   {
+     "schema": "bloom-boundary-policy/1",
+     "trusted_hosts": ["docs.example.org", "registry.npmjs.org"],
+     "servers": { "tickets": { "capabilities": ["read", "untrusted_input"] } },
+     "deny_capabilities": ["spend"]
+   }
+   ```
+2. Add the hook to the project's `.claude/settings.json`:
+   ```json
+   { "hooks": { "PreToolUse": [ { "matcher": "*", "hooks": [ { "type": "command", "command": "node /path/to/bloom-harness/bin/bloom-harness.mjs check-action", "timeout": 30, "onFailure": "block" } ] } ] } }
+   ```
+3. Run the agent inside a session, then sign it and check it:
+   ```sh
+   bloom-harness run --max-calls 150 --max-wall 45m -- claude -p "fix the failing test"
+   bloom-harness packet --key signing.pem
+   bloom-harness verify bloom-harness-packet/harness-proof.json --trust <public key>
+   ```
+   `run` starts the agent without a shell. On Windows, a CLI installed by npm is a `.cmd` file: run it as
+   `-- cmd /c claude -p "..."`.
+
+Three properties of the hook:
+
+- **It never widens access.** `check-action` exits 0 with no output, which leaves the call to Claude Code's
+  own permission rules and prompts. It never answers "allow". To block a call it exits 2, the code that blocks a
+  hook, and stderr tells the agent why.
+- **Outside a session, it blocks every call.** If `BLOOM_HARNESS_SESSION` is not set (it is set when the agent
+  runs under `bloom-harness run`), there is no session to decide against.
+- **A crash or timeout blocks too.** `onFailure: "block"` makes Claude Code block the call when the hook
+  crashes or times out (observed on Claude Code 2.1.334). Without it, a hook that fails lets the call run.
+
+This setup was checked live on Claude Code 2.1.334 with `claude -p ... --allowedTools "Read" "Bash(echo:*)"`.
+The hook still blocked `echo hello` (`EXEC_UNAPPROVED`) and the read of `.env` (`SECRET_ACCESS`), and the session
+then packeted and verified.
+
+`bloom-harness run --boundary-proof boundary-proof.json --boundary-trust <key>` binds the session to a signed
+posture check. The proof must be intact, signed by that key under Boundary's domain, record PASS, and name the
+digest of this exact policy. Otherwise the session does not start.
+
+### What it decides
+
+Every call is classified from the hook payload: its capabilities (Boundary's `read`, `write`, `egress`, `exec`,
+`secrets`, `spend`, `untrusted_input`), egress hosts, path facts and a digest. The call is then decided against
+the policy and the session so far.
+
+| Code | Blocks when | Approvable |
+|---|---|---|
+| `EXEC_UNAPPROVED` | a shell or subprocess (`Bash`, `PowerShell`, an MCP server declared with `exec`) | per call |
+| `SECRET_ACCESS` | a credential file (`.env` but not its templates, SSH and cloud keys, `*.pem`, `.npmrc`, ...) or a secret variable (`$GITHUB_TOKEN`) | per call |
+| `EGRESS_UNDECLARED` | a host not in `trusted_hosts`, or egress whose host the harness cannot see | per call |
+| `TOXIC_CHAIN` | any egress, even to a trusted host, after the session took in private input (a secret, a file outside the workspace, an MCP server declared `read`, an approved shell) or untrusted input (web content, an MCP server declared `untrusted_input`) | per call |
+| `WRITE_OUTSIDE_WORKSPACE` | a write outside the workspace, links resolved | per call |
+| `UNDECLARED_SERVER`, `UNKNOWN_TOOL`, `SPEND_UNAPPROVED` | an MCP server the policy does not declare; a tool the harness does not know; spending | per call |
+| `DENIED_CAPABILITY` | a capability in `deny_capabilities` | never: deny wins over any approval |
+| `PROTECTED_PATH` | touching `.claude/`, `.git/`, `.mcp.json`, `.cursor/`, `.vscode/mcp.json`, the policy or the session | never |
+| `CREDENTIAL_IN_INPUT` | a credential's shape anywhere in the tool input (a token in a command or in file content) | never |
+| `LOOP_REPEAT` | the same call made `--max-repeats` times (default 5) in the last 20 | never |
+| `BUDGET_CALLS`, `BUDGET_COST`, `BUDGET_WALL` | the call, cost or wall-clock budget is spent; halts the session | never |
+| `CIRCUIT_OPEN` | `--max-blocks` blocked calls in a row (default 5); halts the session | never |
+
+**Approvals** reuse the policy's own `approvals` list, unchanged. A blocked call's message prints the lines to
+add, such as `{"code": "EXEC_UNAPPROVED", "subject": "Bash", "digest": "<that exact call>", "reason": "..."}`,
+and `expires` is optional. A person adds them, and the next identical call runs. The agent cannot approve itself:
+the policy file is a protected path, and the shell is gated. Each policy change mid-session is recorded in the
+trace. A session bound to a Boundary proof refuses any policy change. After the policy changes, every call is
+blocked with `POLICY_ERROR`, and the message names both digests and what to do: end the session, re-run
+`bloom-boundary packet` on the new policy, and start a new session with the new proof. `run` refuses to start a
+bound session from a proof that names another policy, with the same guidance.
+
+**Budgets** are flags on `run`, not policy fields:
+
+- `--max-calls` (200) and `--max-wall` (30m);
+- `--max-cost` (500 units). An allowed call costs the largest weight among its capabilities: read 1, write 2,
+  egress 3, exec 5, secrets 5, spend 10;
+- `--max-repeats` (5) and `--max-blocks` (5).
+
+`run` stops the agent's whole process tree when the wall clock runs out. The hook also refuses every call after
+the deadline.
+
+### The watch: what `run` sees from outside the agent
+
+The hook sees each tool call, but not what an approved shell command does, what that command starts, or what any
+other process does. `run` is the agent's parent, so it watches two things the agent should never change. Every
+250 ms, and once more at the end, it checks:
+
+- **The boundary's own configuration**:
+  - in Claude Code settings: the hooks, `disableAllHooks` and the MCP server switches;
+  - `.mcp.json`, `.cursor/mcp.json`, `.cursor/hooks.json` and `.vscode/mcp.json`;
+  - the git hooks;
+  - the git config keys that run code (`core.hooksPath`, `core.fsmonitor`, `core.sshCommand`).
+
+  Tool calls that name these paths are always blocked, so a change came from outside the inspected calls. What
+  Claude Code and git write in ordinary use is not compared: a permission rule saved to `settings.local.json`, or
+  the branch tracking `git push -u` adds.
+- **The trace.** `run` remembers every record it has read. If any of them changes, even with the whole chain
+  rehashed so that it still replays cleanly, the trace was rewritten.
+
+At the first change, `run` stops the agent and closes the session `TAMPERED`. The close record names what changed,
+by path only: the digests stay in `run`'s memory and are never written. When the agent exits on POSIX, `run` also
+stops whatever the agent left running in its process group.
+
+The session's layout (where the workspace and the policy are) lives only in the chained start record, so nothing
+unchained can redirect the hook to another policy. A Stop hook was considered and not used. It runs inside the
+agent's turn, it cannot undo a side effect, and a Stop hook that fails closed keeps the agent from finishing.
+
+### Fail closed
+
+| Situation | Result |
+|---|---|
+| No session, or a trace that does not open with a valid start record | the call is blocked (exit 2), nothing recorded |
+| The hook input is not a PreToolUse payload, or cannot be classified (not plain JSON, nested too deep) | blocked; `INPUT_ERROR` recorded |
+| The policy is missing, invalid, or not the one a bound Boundary proof signed | blocked; `POLICY_ERROR` recorded, with what to do; at `run`, the session does not start |
+| The trace does not verify (an edited, reordered or rehashed record) | every call blocked until the session ends; nothing appended |
+| The trace cannot be written, or the session lock is held for 5 s | blocked |
+| The harness cannot load, throws, or hits a closed pipe | exit 2 from the entry point; with `onFailure: "block"`, a hard crash or a timeout blocks too |
+| A budget is spent, or the circuit opens | the session is halted: every later call blocked |
+| The boundary's configuration or the trace changes out of band | `run` stops the agent; the session closes `TAMPERED` |
+
+`--json` (for scripts and the demo) writes `harness_decision`. That is never one of the keys Claude Code reads from
+a hook's JSON output, so the hook cannot answer "allow" even by accident.
+
+### Leak firewall
+
+- **The harness reads no file a call names.** Classification is by path. `.env` files are never opened.
+- **No trace record holds a raw tool input.** It holds the tool, its capabilities, hosts, path facts, a redacted
+  target (`<REPO_ROOT>/...`, `<HOME>/...`) and a digest. When the input carries a credential's shape, the digest is
+  withheld too.
+- **Everything is scanned before it is written or printed.** That covers every trace record, the packet, the
+  proof, console output and every hook message. The scan looks for credential shapes, this machine's
+  workspace and home paths in any slash style, and any user-home path. One hit and nothing is written: the
+  command exits 4, and the hook blocks the call. A hit is named by artifact, line and kind, never by the matched
+  text.
+- **The patterns are Boundary's**, checked by `test/runtime-conformance.test.ts`.
+
+### The packet, and verifying it offline
+
+`bloom-harness packet --key <pem>` writes three files to `./bloom-harness-packet/`:
+
+- `RUNTIME_EXECUTION_PACKET.md`: the verdict, budgets against usage, the blocked calls and what the packet does
+  not prove;
+- `trace.jsonl`: an exact copy of the trace;
+- `harness-proof.json`: signed with Ed25519 under `BLOOM-HARNESS-PROOF-v1`. It binds the policy digests and any
+  Boundary proof, the budgets, the counts, the watch result, the terminal verdict and the trace head. It also
+  binds the sha256 of both files. The verdict is one of `PASS`, `BLOCKED`, `HALTED`, `TAMPERED` (the watch saw an
+  out-of-band change; any halt is still reported) or `INCOMPLETE` (the session never closed).
+
+Keys from `bloom-harness keygen` and from `bloom-boundary keygen` both work. `packet` refuses to sign a trace that
+does not verify, and a key inside the output folder.
+
+`bloom-harness verify <harness-proof.json> --trust <key>` checks, offline:
+
+- the signature, under the harness domain only;
+- the pinned signer;
+- both files' sha256;
+- the trace's hash chain;
+- **every decision, recomputed** from the policy and the records before it;
+- the counts and verdict, recomputed;
+- that the Markdown says what the proof says.
+
+| Tampering | Caught by |
+|---|---|
+| A block in trace.jsonl edited to an allow | the file's sha256 |
+| A count edited in the proof | the digest |
+| The verdict rewritten to PASS and re-signed (by another key, or even by the trusted one) | the verdict recomputed from the trace |
+| A block rewritten as an allow, the chain rehashed, the packet re-rendered and re-signed with the trusted key | the decision recomputed from the policy |
+| A harness proof signed under Boundary's or Gate's domain; a Boundary proof or a Gate attestation | the domain, then the schema |
+| During the session, a blocked call's record erased and the chain rehashed so it replays cleanly | `run`'s watch: the session closes `TAMPERED` |
+
+### Limits of the runtime boundary
+
+- **Shell classification is a heuristic.** Egress is recognized from program names (curl, ssh, git push, npm
+  install, ...) and URLs; secrets from file names and variable names. A shell call is blocked unless approved in
+  any case, so the heuristic only adds codes. Once approved, the command can do whatever it does, and the
+  subprocesses it starts are not seen.
+- **The hook sees what Claude Code routes through it.** What a process outside the agent's tools does is seen
+  only where the watch looks: the boundary's configuration and the trace. Other files it changes are not.
+- **Classification is attested, not recomputed.** Raw inputs are not recorded, so `verify` recomputes each
+  decision from the recorded classification, which the signer attests.
+- **Before signing, the trace has three guards.** Tool calls cannot touch the session folder; an edited record
+  breaks the chain; and `run` catches a rewrite of any record it has read. The watch cannot catch:
+  - a process of the same user that reads `run`'s memory;
+  - a record rewritten in the 250 ms before `run` reads it;
+  - a change made after the session closes and before `packet` signs.
+
+  Once signed, the trace is tamper-evident.
+- **On Windows, nothing the agent left running is stopped when it exits normally.** `run` stops the whole process
+  tree only on the wall clock, a signal or a detected change.
+- **`Grep` over a folder relies on ripgrep's ignore rules to skip `.env`.** Add Boundary's recommended
+  `Read(**/.env*)` deny rule as well.
+- **Taint is per session and coarse.** It is never cleared, and an approved shell command taints the session
+  both ways.
+
+The rest of this README describes the mandate kernel.
 
 ## What it is, and what it is not
 
@@ -216,10 +435,12 @@ npm test            # node --test: unit, invariant, failure-case, end-to-end CLI
 ```
 
 Node 22.18 or newer runs the TypeScript directly; `typescript` and `@types/node` are dev dependencies only. CI
-runs typecheck, tests and the demo on Linux, macOS and Windows, on Node 22.18 and 24.
+runs typecheck, tests and both demos on Linux, macOS and Windows, on Node 22.18 and 24.
 
-At version 0.1.0 the suite has 47 tests. With bloom-exchange checked out beside it, all 47 pass. In CI the
-conformance test skips, so each of the six jobs reports 46 passed and 1 skipped.
+At version 0.2.0 the suite has 102 tests. With bloom-exchange, bloom-boundary-kit and bloom-gate checked out
+beside it, all of them pass on Linux and macOS. On Windows, one test skips: it checks that leftover processes are
+stopped, which needs POSIX process groups. CI has none of the sibling checkouts, so the 5 conformance tests also
+skip there.
 
 Layout:
 
@@ -236,5 +457,15 @@ src/
   revocation.ts           the live registry interface and signed revocation notices
   sinks.ts                memory and JSON Lines sinks
   adapter.ts              wrapping existing tool lists
-  cli.ts, demo.ts         `bloom-harness verify` and `bloom-harness demo`
+  cli.ts, demo.ts         the command line, and the mandate kernel's demo
+  runtime/
+    policy.ts             bloom-boundary-policy/1 and the Boundary proof binding
+    classify.ts           a PreToolUse payload to capabilities, hosts, path facts and a digest
+    decide.ts             the pure decision, budgets and breakers, and the replay every verifier runs
+    firewall.ts           credential shapes, machine paths, redaction
+    session.ts            the session folder, the hash-chained trace (its start record is the layout) and its lock
+    watch.ts              what run watches from outside the agent: the boundary's configuration and the trace
+    packet.ts             the packet, harness-proof.json and the offline verifier
+    commands.ts           run, check-action, audit, packet, verify, keygen
+    demo.ts, demo-agent.ts  `bloom-harness demo runtime`
 ```

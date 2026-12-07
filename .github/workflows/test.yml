@@ -1,5 +1,6 @@
 # Typechecks, runs the tests and the demo on every OS, on the oldest Node the README names (22.18) and on 24.
-# The conformance test against bloom-exchange (test/canonical.test.ts) skips here: that checkout is not in CI.
+# The conformance tests against sibling repositories (bloom-exchange, bloom-boundary-kit, bloom-gate) skip here:
+# those checkouts are not in CI.
 name: test
 on: [push, pull_request]
 permissions:
@@ -21,3 +22,4 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: node bin/bloom-harness.mjs demo --out harness-demo
+      - run: node bin/bloom-harness.mjs demo runtime --out harness-runtime-demo

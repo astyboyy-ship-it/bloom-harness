@@ -1,8 +1,8 @@
 {
   "name": "bloom-harness",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "A gate at the tool-call boundary of agent and workflow runs: a principal-signed mandate in, deterministic clamps on every call, signed hash-chained receipts out, verifiable offline.",
+  "description": "A gate at the tool-call boundary of agent runs: a fail-closed runtime boundary (policy-bound sessions, budgets, a leak firewall, signed and offline-verifiable traces) and a mandate kernel (signed mandates, clamps, signed receipts).",
   "type": "module",
   "engines": {
     "node": ">=22.18"
@@ -16,7 +16,8 @@
   "scripts": {
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc -p tsconfig.json",
-    "demo": "node bin/bloom-harness.mjs demo"
+    "demo": "node bin/bloom-harness.mjs demo",
+    "demo:runtime": "node bin/bloom-harness.mjs demo runtime"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

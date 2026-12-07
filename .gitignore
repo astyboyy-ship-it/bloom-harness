@@ -1,2 +1,5 @@
 node_modules/
 harness-demo/
+harness-runtime-demo/
+bloom-harness-packet/
+.bloom-harness/

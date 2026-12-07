@@ -10,3 +10,9 @@ export { receiptProblems, STATUSES, type Authorization, type Outcome, type Outco
 export { MemoryRevocations, noticeProblems, revokeMandate, type RevocationNotice, type RevocationSource } from "./revocation.ts";
 export { JsonlSink, MemorySink, parseJsonl, type Sink } from "./sinks.ts";
 export { verifyRun, type Facts, type Verdict, type VerifyInput } from "./verify.ts";
+// The runtime boundary: classify a tool call, decide it against a Boundary policy and the session, replay and verify.
+export { classify, isSecretPath, type Payload, type RuntimeAction } from "./runtime/classify.ts";
+export { APPROVABLE, decide as decideRuntime, DEFAULT_BUDGETS, HALTS as RUNTIME_HALTS, HARD, replay, type Budgets, type Decision as RuntimeDecision, type Replay, type TraceRecord } from "./runtime/decide.ts";
+export { assertClean, LeakBlocked, redactor, scan } from "./runtime/firewall.ts";
+export { PROOF_SCHEMA, renderPacket, verifyHarnessProof, type Proof } from "./runtime/packet.ts";
+export { bindBoundaryProof, parsePolicy, policyDigest, PolicyError, type Policy } from "./runtime/policy.ts";
