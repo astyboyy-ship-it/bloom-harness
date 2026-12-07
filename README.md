@@ -510,7 +510,7 @@ npm test            # node --test: unit, invariant, failure-case, end-to-end CLI
 Node 22.18 or newer runs the TypeScript directly; `typescript` and `@types/node` are dev dependencies only. CI
 runs typecheck, tests and both demos on Linux, macOS and Windows, on Node 22.18 and 24.
 
-At version 0.3.0 the suite has 111 tests. With bloom-exchange, bloom-boundary-kit and bloom-gate checked out
+At version 0.3.0 the suite has 112 tests. With bloom-exchange, bloom-boundary-kit and bloom-gate checked out
 beside it, all of them pass on Linux and macOS. On Windows, one test skips: it checks that leftover processes are
 stopped, which needs POSIX process groups. CI has none of the sibling checkouts, so the 5 conformance tests also
 skip there. `test/fixtures/packet-0.2.0/` is a packet made by 0.2.0, and it must keep verifying. `.gitattributes`
