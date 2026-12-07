@@ -5,8 +5,10 @@ import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { hashOf } from "../canonical.ts";
 import { DOMAIN, isPublicKey, newKeyPem, signerFromPem, verifySignature } from "../keys.ts";
-import { classify, realish, type Payload, type RuntimeAction } from "./classify.ts";
-import { APPROVABLE, closeSummary, CODE_TEXT, DEFAULT_BUDGETS, decide, decideError, replay, watchBroken, type ActionRecord, type Budgets, type Decision, type TraceRecord, type Watch } from "./decide.ts";
+import { approvalsFor, entryLine } from "./approvals.ts";
+import { classify, inputDigest, realish, type Payload, type RuntimeAction } from "./classify.ts";
+import { closeSummary, CODE_TEXT, DEFAULT_BUDGETS, decide, decideError, initState, replay, watchBroken, type ActionRecord, type Budgets, type Decision, type StartRecord, type State, type TraceRecord, type Watch } from "./decide.ts";
+import { callRef, FINAL, OUTCOME_EVENTS, outcomeText } from "./outcomes.ts";
 import { assertClean, LeakBlocked, redactor } from "./firewall.ts";
 import { facts, PACKET_MD, PROOF_SCHEMA, renderPacket, verifyHarnessProof, type Proof, type ProofBody } from "./packet.ts";
 import { bindBoundaryProof, DRIFT_HINT, PolicyError, policyDigest, policyFromText, type BoundaryBinding } from "./policy.ts";
@@ -82,7 +84,9 @@ const clean = (machine: string[], items: { path: string; content: string }[]) =>
 export async function runtimeMain(argv: string[], io: RuntimeIo): Promise<number> {
   const [cmd = "", ...rest] = argv;
   if (cmd === "check-action") return checkAction(rest, io);
+  if (cmd === "record-outcome") return recordOutcome(rest, io);
   try {
+    if (cmd === "approval") return approval(parseArgs(rest, ["--tool", "--command", "--input", "--cwd", "--policy", "--session"], ["--json"]), io);
     if (cmd === "run") return await run(parseArgs(rest, ["--policy", "--boundary-proof", "--boundary-trust", "--session", "--max-calls", "--max-cost", "--max-wall", "--max-repeats", "--max-blocks"], ["--json"]), io);
     if (cmd === "audit") return audit(parseArgs(rest, ["--session"], ["--json"]), io);
     if (cmd === "packet") return packet(parseArgs(rest, ["--key", "--session", "--out"], ["--json"]), io);
@@ -158,7 +162,7 @@ async function run(p: Parsed, io: RuntimeIo): Promise<number> {
   if (existsSync(dir) && (!statSync(dir).isDirectory() || readdirSync(dir).length)) throw new UsageError("a session already exists in that folder: packet it and remove it, or choose another --session");
 
   const policyRel = posix(relative(root, policyPath));
-  const start = chain(null, { kind: "start" as const, at: now(), session_id: randomBytes(8).toString("hex"), tool: { ...TOOL }, root: posix(relative(dir, root)), policy: { path: policyRel, digest, content: policy, boundary }, budgets });
+  const start = chain(null, { kind: "start" as const, at: now(), session_id: randomBytes(8).toString("hex"), tool: { ...TOOL }, root: posix(relative(dir, root)), policy: { path: policyRel, digest, content: policy, boundary }, budgets, outcomes: true as const });
   clean(machine, [{ path: TRACE, content: lineOf(start as TraceRecord) }]);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, TRACE), lineOf(start as TraceRecord));
@@ -253,7 +257,7 @@ async function run(p: Parsed, io: RuntimeIo): Promise<number> {
   const v = sum.verdict;
   const text2 = [
     `bloom-harness run: session ${start.session_id} closed (${reason}${exitCode !== null ? `, agent exit ${exitCode}` : ""}): ${v.result}${v.halt ? ` (${v.halt})` : ""}`,
-    `  ${sum.counts.actions} calls: ${sum.counts.allowed} allowed, ${sum.counts.blocked} blocked${Object.keys(sum.counts.by_code).length ? ` (${Object.entries(sum.counts.by_code).map(([c, n]) => `${c} ${n}`).join(", ")})` : ""}; cost ${sum.usage.cost} of ${budgets.max_cost}`,
+    `  ${sum.counts.actions} calls: ${sum.counts.allowed} allowed${sum.outcomes ? ` (${outcomeText(sum.outcomes)})` : ""}, ${sum.counts.blocked} blocked${Object.keys(sum.counts.by_code).length ? ` (${Object.entries(sum.counts.by_code).map(([c, n]) => `${c} ${n}`).join(", ")})` : ""}; cost ${sum.usage.cost} of ${budgets.max_cost}`,
     `  Watch: hook and MCP config, git hooks and the trace ${watchBroken(watch) ? `CHANGED OUT OF BAND (${[...watch.changed, ...(watch.trace === "rewritten" ? [TRACE] : [])].join(", ")})` : "unchanged"}`,
     `  Sign it: bloom-harness packet --key <file.pem>${one(p, "--session") ? ` --session ${redact(one(p, "--session") as string)}` : ""}`,
     "",
@@ -306,9 +310,12 @@ function checkAction(argv: string[], io: RuntimeIo): number {
       if (rp.close) return blocked("the session is closed; start a new one with bloom-harness run");
       const st = rp.state;
       let last = records.at(-1) as TraceRecord;
-      const at = maxIso(now(), st.last_at);
+      const at = nextAt(records);
+      // In a session that records outcomes, each action names its call by a digest of Claude Code's tool_use_id.
+      let toolUseId: unknown;
       const record = (action: RuntimeAction, d: Decision, detail = ""): number => {
-        const rec = chain(last, { kind: "action" as const, at, action, ...d }) as TraceRecord;
+        const ref = st.outcomes ? { call_ref: typeof toolUseId === "string" && toolUseId ? callRef(toolUseId) : null } : {};
+        const rec = chain(last, { kind: "action" as const, at, action, ...ref, ...d }) as TraceRecord;
         appendRecord(c.dir, rec, c.machine);
         return respond(io, json, action, d, rec.seq, c.policyRel, c.machine, detail);
       };
@@ -316,6 +323,7 @@ function checkAction(argv: string[], io: RuntimeIo): number {
       let payload: Payload;
       try {
         payload = JSON.parse(input) as Payload;
+        toolUseId = (payload as { tool_use_id?: unknown } | null)?.tool_use_id;
         if (typeof payload?.tool_name !== "string" || !/^[A-Za-z0-9_.:-]{1,128}$/.test(payload.tool_name) || !payload.tool_input || typeof payload.tool_input !== "object" || Array.isArray(payload.tool_input)) throw new Error("shape");
       } catch {
         return record(UNREADABLE, decideError(st, "INPUT_ERROR"), "The hook input is not a PreToolUse payload with a tool_name and a tool_input object.");
@@ -340,7 +348,7 @@ function checkAction(argv: string[], io: RuntimeIo): number {
       }
       let action: RuntimeAction;
       try {
-        action = classify(payload, { root: c.root, protectedPaths: [...new Set([...PROTECTED, c.policyRel, `${posix(relative(c.root, c.dir))}/`])], policy: st.policy, redact: c.redact });
+        action = classify(payload, { root: c.root, protectedPaths: protectedFor(c.root, c.policyRel, c.dir), policy: st.policy, redact: c.redact });
       } catch {
         return record(minimal, decideError(st, "INPUT_ERROR"), "The tool input could not be classified (it is not plain JSON, or it is nested too deep).");
       }
@@ -364,11 +372,11 @@ function respond(io: RuntimeIo, json: boolean, a: RuntimeAction, d: Decision, se
   const open = d.findings.filter((f) => f.approved === undefined);
   const L = [`bloom-harness blocked ${a.tool} ${a.target}: ${open.map((f) => `${f.code} (${CODE_TEXT[f.code] ?? ""})`).join(", ")}.`];
   if (detail) L.push(detail);
-  const approvable = open.filter((f) => (APPROVABLE as readonly string[]).includes(f.code));
-  if (approvable.length === open.length && a.digest) {
+  const view = approvalsFor(a, d);
+  if (view.entries.length) {
     L.push(`A person can allow this exact call by adding to the approvals in ${policyRel}:`);
-    for (const f of approvable) L.push(`  {"code": "${f.code}", "subject": "${a.subject}", "digest": "${a.digest}", "reason": "<why>"}`);
-  } else if (!d.halt && !detail) L.push("This cannot be approved for this call; do something else.");
+    for (const e of view.entries) L.push(`  ${entryLine(e)}`);
+  } else if (!d.halt && !detail) L.push(`This call cannot be approved (${view.cannot}); do something else.`);
   if (d.halt) L.push(`The session is halted (${d.halt}: ${CODE_TEXT[d.halt]}): every further call is blocked. End the session.`);
   const msg = `${L.join("\n")}\n`;
   try {
@@ -387,6 +395,14 @@ function audit(p: Parsed, io: RuntimeIo): number {
   const st = rp.state;
   const L: string[] = [];
   let result = "UNKNOWN";
+  // Every blocked call, with the approval lines that would let it through, or why none can.
+  const blocks = records.filter((r): r is ActionRecord => (r as ActionRecord)?.kind === "action" && (r as ActionRecord).decision === "block");
+  const where = (r: ActionRecord) => ({ seq: r.seq, tool: r.action.tool, target: r.action.target });
+  const approvals = blocks.flatMap((r) => approvalsFor(r.action, r).entries.map((e) => ({ ...where(r), ...e })));
+  const notApprovable = blocks.flatMap((r) => {
+    const v = approvalsFor(r.action, r);
+    return v.cannot ? [{ ...where(r), codes: r.findings.filter((x) => x.approved === undefined).map((x) => x.code), reason: v.cannot }] : [];
+  });
   if (rp.start && st) {
     const f = facts(rp);
     result = f.verdict.result;
@@ -398,17 +414,163 @@ function audit(p: Parsed, io: RuntimeIo): number {
     if (w) L.push(`  Watch (by run, outside the agent): ${watchBroken(w) ? `changed out of band: ${[...w.changed, ...(w.trace === "rewritten" ? [`${TRACE} rewritten`] : [])].join(", ")}` : "hook and MCP config, git hooks and the trace unchanged"}`);
     L.push(`  Budgets: calls ${f.usage.calls}/${b.max_calls}, cost ${f.usage.cost}/${b.max_cost}, wall ${Math.round(f.usage.wall_ms / 1000)}s/${Math.round(b.max_wall_ms / 1000)}s; loop ${b.max_repeats} in ${b.loop_window}, circuit ${b.max_consecutive_blocks}`);
     L.push(`  Taint: private input ${st.private ? "yes" : "no"}, untrusted input ${st.untrusted ? "yes" : "no"}${st.private || st.untrusted ? " (egress now needs an approval per call)" : ""}`);
-    L.push(`  Decisions: ${f.counts.allowed} allowed, ${f.counts.blocked} blocked, ${f.counts.approved} approved finding(s)`);
+    L.push(`  Decisions: ${f.counts.allowed} allowed${f.outcomes ? ` (${outcomeText(f.outcomes)})` : ""}, ${f.counts.blocked} blocked, ${f.counts.approved} approved finding(s)`);
     for (const [code, n] of Object.entries(f.counts.by_code)) L.push(`    ${code} ${n}: ${CODE_TEXT[code] ?? ""}`);
-    const blockedRecs = records.filter((r): r is ActionRecord => (r as ActionRecord)?.kind === "action" && (r as ActionRecord).decision === "block").slice(-10);
-    if (blockedRecs.length) L.push("  Last blocked calls:", ...blockedRecs.map((r) => `    #${r.seq} ${r.action.tool} ${r.action.target}: ${r.findings.filter((x) => x.approved === undefined).map((x) => x.code).join(", ")}`));
+    const shown = blocks.slice(-AUDIT_SHOWN);
+    if (shown.length) {
+      L.push(blocks.length > shown.length ? `  Last ${shown.length} of ${blocks.length} blocked calls (all of them: audit --json):` : "  Blocked calls:");
+      for (const r of shown) {
+        L.push(`    #${r.seq} ${r.action.tool} ${r.action.target}: ${r.findings.filter((x) => x.approved === undefined).map((x) => x.code).join(", ")}`);
+        const v = approvalsFor(r.action, r);
+        L.push(...(v.entries.length ? v.entries.map((e) => `      approve: ${entryLine(e)}`) : [`      cannot be approved: ${v.cannot}`]));
+      }
+      if (approvals.length) L.push(`  To allow one exact call, a person adds its approve line, with a reason, to the approvals in ${c.policyRel}.`);
+    }
   } else L.push("bloom-harness audit: the trace has no valid start record");
   for (const x of rp.problems) L.push(`  - ${x}`);
-  const text = p.bools.has("--json") ? `${JSON.stringify({ ok: !rp.problems.length, problems: rp.problems, ...(rp.start && st ? facts(rp) : {}) }, null, 2)}\n` : `${L.join("\n")}\n`;
+  const text = p.bools.has("--json") ? `${JSON.stringify({ ok: !rp.problems.length, problems: rp.problems, ...(rp.start && st ? facts(rp) : {}), approvals, not_approvable: notApprovable }, null, 2)}\n` : `${L.join("\n")}\n`;
   clean(c.machine, [{ path: "(console output)", content: text }]);
   io.stdout(text);
   return !rp.problems.length && (result === "PASS" || (result === "INCOMPLETE" && st?.blocked === 0 && !st.halted)) ? 0 : 1;
 }
+
+const AUDIT_SHOWN = 20;
+
+/**
+ * `bloom-harness approval`: what the hook would decide for one call, and the approval lines that would let it
+ * through, before the call is made. It classifies and decides with the hook's own code: against the live session
+ * when there is one (its policy, taint and budgets), otherwise against the workspace's policy and a fresh session.
+ */
+function approval(p: Parsed, io: RuntimeIo): number {
+  const tool = one(p, "--tool");
+  if (!tool || !TOOL_NAME.test(tool)) throw new UsageError("approval needs --tool <name>, as Claude Code names it: Bash, PowerShell, Write, WebFetch, mcp__server__tool, ...");
+  const command = one(p, "--command");
+  const inputArg = one(p, "--input");
+  if ((command === undefined) === (inputArg === undefined)) throw new UsageError("approval needs one of --command <text> (a shell tool's command) or --input <json> (the whole tool_input)");
+  let input: Record<string, unknown> = { command };
+  if (inputArg !== undefined) {
+    let v: unknown;
+    try {
+      v = JSON.parse(inputArg);
+    } catch {
+      throw new UsageError("--input is not JSON");
+    }
+    if (!v || typeof v !== "object" || Array.isArray(v)) throw new UsageError("--input must be a JSON object: the tool_input Claude Code sends");
+    input = v as Record<string, unknown>;
+  }
+  let w: { root: string; policyRel: string; policyPath: string; dir: string | null; machine: string[]; redact: (s: string) => string };
+  let st: State;
+  if (one(p, "--session") ?? io.env[SESSION_ENV]) {
+    const c = sessionFrom(p, io);
+    const rp = replay(readTrace(c.dir).records);
+    if (rp.problems.length || !rp.state) throw new SessionError(`the session trace does not verify (${rp.problems[0] ?? "no start record"})`);
+    w = { ...c, dir: c.dir };
+    st = rp.state;
+  } else {
+    const root = real(io.cwd);
+    const home = homeOf(io);
+    const policyPath = real(resolve(io.cwd, one(p, "--policy") ?? "bloom.policy.json"));
+    if (!inside(root, policyPath)) throw new UsageError("--policy must be inside the workspace (the directory approval runs in)");
+    w = { root, policyRel: posix(relative(root, policyPath)), policyPath, dir: null, machine: [root, home], redact: redactor(root, home) };
+    st = initState(chain(null, { kind: "start" as const, at: now(), session_id: "preview", tool: { ...TOOL }, root: "..", policy: { path: w.policyRel, digest: "", content: { schema: "bloom-boundary-policy/1" }, boundary: null }, budgets: DEFAULT_BUDGETS }) as StartRecord);
+  }
+  let text: string;
+  try {
+    text = readFileSync(w.policyPath, "utf8");
+  } catch {
+    throw new PolicyError([`${w.policyRel} cannot be read`]);
+  }
+  st.policy = policyFromText(text); // the policy as the hook would load it for the next call
+  const cwd = one(p, "--cwd") ? real(resolve(io.cwd, one(p, "--cwd") as string)) : w.root;
+  const action = classify({ tool_name: tool, tool_input: input, cwd }, { root: w.root, protectedPaths: protectedFor(w.root, w.policyRel, w.dir), policy: st.policy, redact: w.redact });
+  const d = decide(st, action, now());
+  const view = approvalsFor(action, d);
+  const open = d.findings.filter((f) => f.approved === undefined).map((f) => f.code);
+  const approved = d.findings.flatMap((f) => (f.approved === undefined ? [] : [{ code: f.code, reason: f.approved }]));
+  const out = p.bools.has("--json")
+    ? `${JSON.stringify({ tool, subject: action.subject, target: action.target, digest: action.digest, would: d.decision, codes: open, approved, halt: d.halt, approvals: view.entries, cannot: view.cannot }, null, 2)}\n`
+    : `${[
+        `bloom-harness approval: ${tool} ${action.target}`,
+        `  digest ${action.digest ?? "withheld: the input carries a credential"}`,
+        d.decision === "allow" ? `  would be allowed${approved.length ? ` (${approved.map((a) => `${a.code} approved: ${a.reason}`).join("; ")})` : ""}` : `  would be blocked: ${open.join(", ")}`,
+        ...(view.entries.length ? [`  To allow this exact call, add to the approvals in ${w.policyRel}:`, ...view.entries.map((e) => `    ${entryLine(e)}`)] : view.cannot ? [`  cannot be approved: ${view.cannot}`] : []),
+        "  The digest covers the tool name and every input field but description: another shell, flag or field is another call.",
+      ].join("\n")}\n`;
+  clean(w.machine, [{ path: "(console output)", content: out }]);
+  io.stdout(out);
+  return 0;
+}
+
+/**
+ * The hook after a call: PostToolUse, PostToolUseFailure and PermissionRequest. It records evidence, never a
+ * decision, so it fails open: whatever goes wrong (no session, bad input, a held lock, a closed session, a trace
+ * that does not verify, a call it cannot match), it writes nothing and exits 0. Replay checks every record it does
+ * write. No tool output or error text is kept: an error is recorded as its sha256.
+ */
+function recordOutcome(argv: string[], io: RuntimeIo): number {
+  const skip = (why: string): number => {
+    try {
+      io.stderr(`bloom-harness record-outcome: nothing recorded (${why})\n`);
+    } catch {
+      /* nothing to do: the outcome hook never fails the call */
+    }
+    return 0;
+  };
+  try {
+    const p = parseArgs(argv, ["--session"]);
+    if (!one(p, "--session") && !io.env[SESSION_ENV]) return skip("no harness session");
+    const c = sessionFrom(p, io);
+    let ev: Record<string, unknown>;
+    try {
+      ev = JSON.parse(io.stdin()) as Record<string, unknown>;
+      if (!ev || typeof ev !== "object") throw new Error("shape");
+    } catch {
+      return skip("the input is not a hook payload");
+    }
+    const event = OUTCOME_EVENTS[ev.hook_event_name as keyof typeof OUTCOME_EVENTS];
+    if (!event) return skip("not an event it records");
+    return withLock(
+      c.dir,
+      () => {
+        const { records } = readTrace(c.dir);
+        const rp = replay(records);
+        if (rp.problems.length || !rp.state || rp.close) return skip("the session is closed, or its trace does not verify");
+        const st = rp.state;
+        if (!st.outcomes) return skip("this session does not record outcomes");
+        const status = st.outcomes.status;
+        const allowed = records.filter((r): r is ActionRecord => (r as ActionRecord).kind === "action" && (r as ActionRecord).decision === "allow");
+        let target: ActionRecord | undefined;
+        if (event === "permission_request") {
+          // PermissionRequest carries no tool_use_id: the call is the latest allowed one with this digest and no outcome yet.
+          const digest = inputDigest(String(ev.tool_name), (ev.tool_input ?? {}) as Record<string, unknown>);
+          target = allowed.reverse().find((r) => r.action.digest === digest && !status.has(r.seq));
+        } else {
+          if (typeof ev.tool_use_id !== "string" || !ev.tool_use_id) return skip("no tool_use_id");
+          const ref = callRef(ev.tool_use_id);
+          target = allowed.find((r) => r.call_ref === ref);
+          const before = target ? status.get(target.seq) : undefined;
+          if (before && FINAL.includes(before)) return skip("that call already has an outcome");
+        }
+        if (!target) return skip("no allowed call of this session matches");
+        const outcome = event === "post" ? "executed" : event === "post_failure" ? (ev.is_interrupt === true ? "interrupted" : "failed") : "permission_requested";
+        const dur = typeof ev.duration_ms === "number" && Number.isFinite(ev.duration_ms) && ev.duration_ms >= 0 ? Math.round(ev.duration_ms) : null;
+        const errorDigest = event === "post_failure" && typeof ev.error === "string" ? createHash("sha256").update(ev.error, "utf8").digest("hex") : null;
+        const at = nextAt(records);
+        appendRecord(c.dir, chain(records.at(-1) as TraceRecord, { kind: "outcome" as const, at, for_seq: target.seq, event, status: outcome, duration_ms: dur, error_digest: errorDigest }) as TraceRecord, c.machine);
+        return 0;
+      },
+      2_000,
+    );
+  } catch {
+    return skip("the session could not be read, locked or written");
+  }
+}
+
+const TOOL_NAME = /^[A-Za-z0-9_.:-]{1,128}$/;
+/** The paths no tool call may write: hook settings, git state, the policy, and the session folder when there is one. */
+const protectedFor = (root: string, policyRel: string, dir: string | null): string[] => [...new Set([...PROTECTED, policyRel, ...(dir ? [`${posix(relative(root, dir))}/`] : [])])];
+/** A record's time: now, but never earlier than the record before it (replay checks the order). */
+const nextAt = (records: unknown[]): string => maxIso(now(), String((records.at(-1) as TraceRecord | undefined)?.at ?? ""));
 
 const MARKER = ".bloom-harness-packet";
 

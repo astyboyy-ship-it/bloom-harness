@@ -1,5 +1,6 @@
 import { canonicalize, GENESIS, HEX64, hashOf, isIso, without } from "../canonical.ts";
 import { FACTS, type RuntimeAction } from "./classify.ts";
+import { countOutcomes, FINAL, STATUS_FOR, type OutcomeCounts, type OutcomeEvent, type OutcomeStatus } from "./outcomes.ts";
 import { CAPS, hostTrusted, isLoopback, parsePolicy, policyDigest, type BoundaryBinding, type Cap, type Policy } from "./policy.ts";
 
 /**
@@ -69,9 +70,21 @@ type Base = { seq: number; prev: string; at: string; hash: string };
  * and `policy.path` the policy, relative to the workspace. check-action reads both from here, inside the chain,
  * so neither can be redirected without rewriting the trace (which `run` watches).
  */
-export type StartRecord = Base & { kind: "start"; session_id: string; tool: { name: string; version: string }; root: string; policy: { path: string; digest: string; content: Policy; boundary: BoundaryBinding | null }; budgets: Budgets };
+export type StartRecord = Base & {
+  kind: "start";
+  session_id: string;
+  tool: { name: string; version: string };
+  root: string;
+  policy: { path: string; digest: string; content: Policy; boundary: BoundaryBinding | null };
+  budgets: Budgets;
+  /** Set by sessions from 0.3.0 on: allowed calls get outcome records. Absent in older traces, which verify as before. */
+  outcomes?: true;
+};
 export type PolicyRecord = Base & { kind: "policy"; digest: string; content: Policy };
-export type ActionRecord = Base & { kind: "action"; action: RuntimeAction } & Decision;
+/** `call_ref`, in sessions that record outcomes: the digest of Claude Code's tool_use_id, or null when there was none. */
+export type ActionRecord = Base & { kind: "action"; action: RuntimeAction; call_ref?: string | null } & Decision;
+/** What happened to an allowed call after the decision (see outcomes.ts). Never a raw output: an error is a digest. */
+export type OutcomeRecord = Base & { kind: "outcome"; for_seq: number; event: OutcomeEvent; status: OutcomeStatus; duration_ms: number | null; error_digest: string | null };
 export const CLOSE_REASONS = ["exit", "wall_clock", "signal", "spawn_error", "tampered"] as const;
 /**
  * What `run` saw from outside the agent: how many of the boundary's own configuration files it watched, which of
@@ -80,7 +93,7 @@ export const CLOSE_REASONS = ["exit", "wall_clock", "signal", "spawn_error", "ta
 export type Watch = { files: number; changed: string[]; trace: "intact" | "rewritten" };
 export type CloseRecord = Base & { kind: "close"; reason: (typeof CLOSE_REASONS)[number]; exit_code: number | null; watch: Watch } & Summary;
 export const watchBroken = (w: Watch): boolean => w.changed.length > 0 || w.trace !== "intact";
-export type TraceRecord = StartRecord | PolicyRecord | ActionRecord | CloseRecord;
+export type TraceRecord = StartRecord | PolicyRecord | ActionRecord | OutcomeRecord | CloseRecord;
 
 export type State = {
   started_at: string;
@@ -101,10 +114,12 @@ export type State = {
   blocked: number;
   approved: number;
   by_code: Record<string, number>;
+  /** Sessions that record outcomes: the seq of every allowed call, and the latest outcome of each. */
+  outcomes: { allowed: number[]; status: Map<number, OutcomeStatus> } | null;
 };
 
 export function initState(start: StartRecord): State {
-  return { started_at: start.at, last_at: start.at, budgets: start.budgets, policy: start.policy.content, boundary: start.policy.boundary, policies: [start.policy.digest], calls: 0, cost: 0, private: false, untrusted: false, recent: [], consecutive: 0, halted: null, actions: 0, allowed: 0, blocked: 0, approved: 0, by_code: {} };
+  return { started_at: start.at, last_at: start.at, budgets: start.budgets, policy: start.policy.content, boundary: start.policy.boundary, policies: [start.policy.digest], calls: 0, cost: 0, private: false, untrusted: false, recent: [], consecutive: 0, halted: null, actions: 0, allowed: 0, blocked: 0, approved: 0, by_code: {}, outcomes: start.outcomes === true ? { allowed: [], status: new Map() } : null };
 }
 
 const block = (code: string): Decision => ({ decision: "block", findings: [{ code }], halt: code, cost: 0 });
@@ -155,8 +170,9 @@ export function decideError(s: State, code: string): Decision {
   return { decision: "block", findings: [{ code }], halt: s.consecutive + 1 >= s.budgets.max_consecutive_blocks ? "CIRCUIT_OPEN" : null, cost: 0 };
 }
 
-export function apply(s: State, a: RuntimeAction, d: Decision, at: string): void {
+export function apply(s: State, a: RuntimeAction, d: Decision, at: string, seq = -1): void {
   s.actions++;
+  if (d.decision === "allow") s.outcomes?.allowed.push(seq);
   s.last_at = at;
   s.recent = [...s.recent, a.digest ?? ""].slice(-s.budgets.loop_window);
   s.approved += d.findings.filter((f) => f.approved !== undefined).length;
@@ -178,7 +194,8 @@ export function apply(s: State, a: RuntimeAction, d: Decision, at: string): void
 
 /** TAMPERED: something outside the inspected tool calls changed the boundary's configuration or the trace. */
 export type Verdict = { result: "PASS" | "BLOCKED" | "HALTED" | "TAMPERED" | "INCOMPLETE"; halt: string | null };
-export type Summary = { verdict: Verdict; usage: { calls: number; cost: number; wall_ms: number }; counts: { actions: number; allowed: number; blocked: number; approved: number; by_code: Record<string, number> } };
+/** `outcomes` only in sessions that record them, so older close records and proofs compare unchanged. */
+export type Summary = { verdict: Verdict; usage: { calls: number; cost: number; wall_ms: number }; counts: { actions: number; allowed: number; blocked: number; approved: number; by_code: Record<string, number> }; outcomes?: OutcomeCounts };
 
 export function summarize(s: State, closed: boolean, watch: Watch | null = null): Summary {
   const result = !closed ? "INCOMPLETE" : watch && watchBroken(watch) ? "TAMPERED" : s.halted ? "HALTED" : s.blocked ? "BLOCKED" : "PASS";
@@ -186,6 +203,7 @@ export function summarize(s: State, closed: boolean, watch: Watch | null = null)
     verdict: { result, halt: s.halted },
     usage: { calls: s.calls, cost: s.cost, wall_ms: Date.parse(s.last_at) - Date.parse(s.started_at) },
     counts: { actions: s.actions, allowed: s.allowed, blocked: s.blocked, approved: s.approved, by_code: s.by_code },
+    ...(s.outcomes ? { outcomes: countOutcomes(s.outcomes.allowed, s.outcomes.status) } : {}),
   };
 }
 
@@ -218,6 +236,18 @@ function watchProblems(w: unknown): string | null {
   if (!isObj(w) || !Number.isSafeInteger(w.files) || (w.files as number) < 0 || (w.trace !== "intact" && w.trace !== "rewritten")) return "watch: files, changed and trace are required";
   const c = w.changed;
   if (!Array.isArray(c) || !c.every(relativePath) || canonicalize(c) !== canonicalize([...new Set(c)].sort())) return "watch.changed: a sorted list of workspace paths";
+  return null;
+}
+
+/** An outcome answers one earlier allowed call, once it has run at most once, with the status its event allows. */
+function outcomeProblem(st: State, r: OutcomeRecord): string | null {
+  if (!st.outcomes) return "an outcome record in a session that does not record outcomes";
+  if (!Number.isSafeInteger(r.for_seq) || !st.outcomes.allowed.includes(r.for_seq)) return "the outcome does not answer an allowed call";
+  if (!(r.event in STATUS_FOR) || !STATUS_FOR[r.event].includes(r.status)) return "the outcome's event and status do not match";
+  const before = st.outcomes.status.get(r.for_seq);
+  if (before && (FINAL.includes(before) || r.status === "permission_requested")) return `call ${r.for_seq} already has an outcome (${before})`;
+  if (r.duration_ms !== null && (typeof r.duration_ms !== "number" || !Number.isFinite(r.duration_ms) || r.duration_ms < 0)) return "duration_ms is a number of milliseconds or null";
+  if (r.error_digest !== null && (r.event !== "post_failure" || typeof r.error_digest !== "string" || !HEX64.test(r.error_digest))) return "error_digest is a digest, on a failure only, or null";
   return null;
 }
 
@@ -262,6 +292,7 @@ export function replay(records: unknown[]): Replay {
       const b = budgetProblems(r.budgets);
       if (!relativeUp(r.root)) b.push("root: the workspace, as ../ steps up from the session folder");
       if (!relativePath(r.policy?.path)) b.push("policy.path: a path inside the workspace");
+      if (r.outcomes !== undefined && r.outcomes !== true) b.push("outcomes: true when present");
       let digestOk = false;
       try {
         digestOk = policyDigest(parsePolicy(r.policy?.content)) === r.policy.digest;
@@ -295,7 +326,12 @@ export function replay(records: unknown[]): Replay {
       const d = err ? decideError(st, err) : decide(st, r.action, r.at);
       const got = { decision: r.decision, findings: r.findings, halt: r.halt, cost: r.cost };
       if (canonicalize(got) !== canonicalize(d)) problems.push(`${at}: the recorded decision does not follow from the policy and the session: recorded ${String(r.decision)}${codesOf(r.findings)}, recomputed ${d.decision}${codesOf(d.findings)}`);
-      apply(st, r.action, d, r.at);
+      if (r.call_ref !== undefined && (!st.outcomes || (r.call_ref !== null && (typeof r.call_ref !== "string" || !HEX64.test(r.call_ref))))) problems.push(`${at}: call_ref is a digest or null, and only in sessions that record outcomes`);
+      apply(st, r.action, d, r.at, r.seq);
+    } else if (r.kind === "outcome") {
+      const op = outcomeProblem(st, r);
+      if (op) return problems.push(`${at}: ${op}`);
+      st.outcomes?.status.set(r.for_seq, r.status);
     } else if (r.kind === "close") {
       if (!(CLOSE_REASONS as readonly string[]).includes(r.reason)) problems.push(`${at}: unknown close reason`);
       if (r.reason === "wall_clock" && Date.parse(r.at) - Date.parse(st.started_at) < st.budgets.max_wall_ms) problems.push(`${at}: closed for the wall clock before the wall-clock budget was spent`);
@@ -303,7 +339,7 @@ export function replay(records: unknown[]): Replay {
       if (wp) return problems.push(`${at}: ${wp}`);
       if (r.reason === "tampered" && !watchBroken(r.watch)) problems.push(`${at}: closed as tampered, but the watch records no change`);
       const sum = closeSummary(st, r.reason, r.at, r.watch);
-      if (canonicalize({ verdict: r.verdict, usage: r.usage, counts: r.counts }) !== canonicalize(sum)) problems.push(`${at}: the recorded verdict or counts do not follow from the trace, which gives ${sum.verdict.result}${sum.verdict.halt ? ` (${sum.verdict.halt})` : ""}`);
+      if (canonicalize({ verdict: r.verdict, usage: r.usage, counts: r.counts, outcomes: r.outcomes }) !== canonicalize(sum)) problems.push(`${at}: the recorded verdict or counts do not follow from the trace, which gives ${sum.verdict.result}${sum.verdict.halt ? ` (${sum.verdict.halt})` : ""}`);
       close = r;
     } else problems.push(`${at}: unknown record kind`);
   });

@@ -37,7 +37,7 @@ export function facts(rp: Replay): Omit<ProofBody, "schema" | "tool" | "issued_a
   const start = rp.start;
   if (!st || !start) throw new Error("the trace has no valid start record");
   const close = rp.close;
-  const sum: Summary = close ? { verdict: close.verdict, usage: close.usage, counts: close.counts } : summarize(st, false);
+  const sum: Summary = close ? { verdict: close.verdict, usage: close.usage, counts: close.counts, ...(close.outcomes ? { outcomes: close.outcomes } : {}) } : summarize(st, false);
   return {
     session: { id: start.session_id, started_at: start.at, closed_at: close?.at ?? null, close_reason: close?.reason ?? null, exit_code: close?.exit_code ?? null, watch: close?.watch ?? null },
     policy: { path: start.policy.path, digests: st.policies, boundary: start.policy.boundary },
@@ -83,6 +83,7 @@ export function renderPacket(p: ProofBody, actions: ActionRecord[]): string {
     "## Decisions",
     "",
     `${p.counts.actions} calls: ${p.counts.allowed} allowed, ${p.counts.blocked} blocked; ${p.counts.approved} finding(s) lifted by an approval in the policy.`,
+    ...(p.outcomes ? ["", `Of the ${p.counts.allowed} allowed calls: ${p.outcomes.executed} executed, ${p.outcomes.failed} failed, ${p.outcomes.interrupted} interrupted, ${p.outcomes.host_denied} host denied (Claude Code asked for permission and never ran it), ${p.outcomes.unknown} unknown (no outcome reached the harness). Allowed is the harness's decision; these are what happened next.`] : []),
     "",
   ];
   const codes = Object.keys(p.counts.by_code).sort();
@@ -172,7 +173,7 @@ function check(doc: unknown, trust: string[], read: (name: string) => Buffer | n
       if (d.trace?.head !== rp.head || d.trace?.records !== values.length || d.trace?.file !== TRACE) problems.push("the proof's trace head or record count does not match trace.jsonl");
       const f = facts(rp);
       if (canonicalize({ session: d.session, policy: d.policy, budgets: d.budgets }) !== canonicalize({ session: f.session, policy: f.policy, budgets: f.budgets })) problems.push("the session, policy or budgets in the proof do not match the trace");
-      if (canonicalize({ verdict: d.verdict, usage: d.usage, counts: d.counts }) !== canonicalize({ verdict: f.verdict, usage: f.usage, counts: f.counts }))
+      if (canonicalize({ verdict: d.verdict, usage: d.usage, counts: d.counts, outcomes: d.outcomes }) !== canonicalize({ verdict: f.verdict, usage: f.usage, counts: f.counts, outcomes: f.outcomes }))
         problems.push(`the recorded verdict does not follow from the trace: recorded ${String(d.verdict?.result)}, the trace gives ${f.verdict.result}${f.verdict.halt ? ` (${f.verdict.halt})` : ""}`);
       const md = files.get(PACKET_MD);
       const actions = values.filter((r): r is ActionRecord => (r as ActionRecord)?.kind === "action");

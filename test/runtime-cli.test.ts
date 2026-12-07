@@ -126,7 +126,7 @@ test("run: a session around the agent; its hooks find it through the environment
   assert.equal(r.status, 1, r.stderr);
   assert.match(r.stdout, /^0\n2\n0\n/, "the agent saw allow, block, allow");
   assert.match(r.stdout, /closed \(exit, agent exit 0\): BLOCKED/);
-  assert.match(r.stdout, /3 calls: 2 allowed, 1 blocked \(EXEC_UNAPPROVED 1, SECRET_ACCESS 1, EGRESS_UNDECLARED 1\)/);
+  assert.match(r.stdout, /3 calls: 2 allowed \(executed 0, failed 0, interrupted 0, host denied 0, unknown 2\), 1 blocked \(EXEC_UNAPPROVED 1, SECRET_ACCESS 1, EGRESS_UNDECLARED 1\)/, "no post-call hook reported back, so both outcomes are unknown");
   const t = traceOf(dir);
   assert.deepEqual([t[0]?.kind, t.at(-1)?.kind, replay(t).problems], ["start", "close", []]);
   assert.ok(!readFileSync(join(dir, TRACE), "utf8").includes(ws), "no machine path in the trace");

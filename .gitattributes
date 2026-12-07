@@ -1,0 +1,2 @@
+# Signed packets are byte-exact: their sha256 is in the proof, so Git must never convert line endings.
+test/fixtures/packet-*/** -text
