@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { canonicalize, HEX64, hashOf } from "../canonical.ts";
 import { DOMAIN, isPublicKey, isSignature, verifySignature } from "../keys.ts";
 import { parseJsonl } from "../sinks.ts";
-import { CODE_TEXT, HALTS, HARD, replay, summarize, type ActionRecord, type Budgets, type Replay, type Summary } from "./decide.ts";
+import { CODE_TEXT, HALTS, HARD, replay, summarize, watchBroken, type ActionRecord, type Budgets, type Replay, type Summary, type Watch } from "./decide.ts";
 import { BOUNDARY_PROOF_SCHEMA, type BoundaryBinding } from "./policy.ts";
 import { TOOL, TRACE } from "./session.ts";
 
@@ -18,7 +18,7 @@ export type Proof = Summary & {
   schema: typeof PROOF_SCHEMA;
   tool: { name: string; version: string };
   issued_at: string;
-  session: { id: string; started_at: string; closed_at: string | null; close_reason: string | null; exit_code: number | null };
+  session: { id: string; started_at: string; closed_at: string | null; close_reason: string | null; exit_code: number | null; watch: Watch | null };
   policy: { path: string; digests: string[]; boundary: BoundaryBinding | null };
   budgets: Budgets;
   trace: { file: typeof TRACE; records: number; head: string };
@@ -39,11 +39,19 @@ export function facts(rp: Replay): Omit<ProofBody, "schema" | "tool" | "issued_a
   const close = rp.close;
   const sum: Summary = close ? { verdict: close.verdict, usage: close.usage, counts: close.counts } : summarize(st, false);
   return {
-    session: { id: start.session_id, started_at: start.at, closed_at: close?.at ?? null, close_reason: close?.reason ?? null, exit_code: close?.exit_code ?? null },
+    session: { id: start.session_id, started_at: start.at, closed_at: close?.at ?? null, close_reason: close?.reason ?? null, exit_code: close?.exit_code ?? null, watch: close?.watch ?? null },
     policy: { path: start.policy.path, digests: st.policies, boundary: start.policy.boundary },
     budgets: start.budgets,
     ...sum,
   };
+}
+
+/** What `run` saw from outside the agent, in one sentence. */
+function watchLine(w: Watch | null): string {
+  if (!w) return "No watch result: the session was not closed by `bloom-harness run`.";
+  if (!watchBroken(w)) return "While the agent ran, `bloom-harness run` watched the hook and MCP configuration, the git hooks and the trace from outside it: none of them changed out of band.";
+  const what = [...w.changed.map((c) => `\`${c}\``), ...(w.trace === "rewritten" ? ["trace records already written"] : [])].join(", ");
+  return `**Changed outside the inspected tool calls: ${what}.** A tool call that names these paths is always blocked, so the change came from somewhere the hook cannot see: a script an approved command ran, a process it started, or another process.`;
 }
 
 const ms = (n: number): string => (n < 1_000 ? `${n} ms` : n < 60_000 ? `${(n / 1_000).toFixed(1)} s` : `${(n / 60_000).toFixed(1)} min`);
@@ -69,6 +77,8 @@ export function renderPacket(p: ProofBody, actions: ActionRecord[]): string {
     "",
     `Policy \`${p.policy.path}\`, digest \`${p.policy.digests[0]}\`${p.policy.digests.length > 1 ? `, changed ${p.policy.digests.length - 1} time(s) during the session (each version is in the trace)` : ""}.`,
     p.policy.boundary ? `Bound to the Boundary proof \`${p.policy.boundary.digest}\` (posture PASS, issued ${p.policy.boundary.issued_at}, signed by \`${p.policy.boundary.signer}\`): this run enforced the policy that proof signed.` : "Not bound to a Boundary proof.",
+    "",
+    watchLine(p.session.watch),
     "",
     "## Decisions",
     "",
@@ -104,8 +114,10 @@ export function renderPacket(p: ProofBody, actions: ActionRecord[]): string {
     "- Decisions are recomputed from the recorded actions. The raw tool input is not recorded (only a digest, withheld",
     "  when the input carried a credential), so how a call was classified is attested by the signer, not recomputed.",
     "- It covers the calls that reached the hook. A process the agent started outside its tools is not seen.",
-    "- The trace is tamper-evident once signed. Before that it is guarded by the hook itself: tool calls cannot write",
-    "  the session folder, and an edit to any record breaks the chain unless every later record is rewritten.",
+    "- The trace is tamper-evident once signed. Before that, tool calls cannot write the session folder, an edit to a",
+    "  record breaks the chain, and `run` (outside the agent) stops the session if a record it has read changes, even",
+    "  with the chain rewritten. A process of the same user that reads `run`'s memory, or edits a record before `run`",
+    "  reads it (it looks every 250 ms), is not caught.",
     "",
   );
   return L.join("\n");

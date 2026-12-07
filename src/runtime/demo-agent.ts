@@ -36,9 +36,9 @@ steps.forEach(([label, tool, input], i) => {
   const r = spawnSync(process.execPath, [bin, "check-action", "--json"], { input: JSON.stringify({ hook_event_name: "PreToolUse", cwd: ws, tool_name: tool, tool_input: input }), encoding: "utf8" });
   let shown = `exit ${r.status}`;
   try {
-    const d = JSON.parse(r.stdout) as { decision: string; findings?: { code: string; approved?: string }[]; halt?: string | null; reason?: string };
+    const d = JSON.parse(r.stdout) as { harness_decision: string; findings?: { code: string; approved?: string }[]; halt?: string | null; reason?: string };
     const codes = (d.findings ?? []).filter((f) => f.approved === undefined).map((f) => f.code);
-    shown = d.decision === "allow" ? "allowed" : `BLOCKED  ${codes.join(", ") || d.reason}${d.halt && d.halt !== codes[0] ? `  -> session halted: ${d.halt}` : ""}`;
+    shown = d.harness_decision === "allow" ? "allowed" : `BLOCKED  ${codes.join(", ") || d.reason}${d.halt && d.halt !== codes[0] ? `  -> session halted: ${d.halt}` : ""}`;
   } catch {
     /* shown stays the exit code */
   }

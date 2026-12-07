@@ -164,6 +164,20 @@ test("replay recomputes every decision: an edit, even with the chain rewritten, 
   assert.match(replay(rechain([trace[0] as TraceRecord, { ...(trace[1] as TraceRecord), at: "2026-05-01T00:00:00.000Z" }])).problems.join("\n"), /earlier than the record before it/);
 });
 
+test("the watch decides TAMPERED over every other verdict; a tampered close needs a change, and a malformed watch or layout is refused", () => {
+  const tampered = simulate(policyOf(), [act()], { close: "tampered", watch: { files: 8, changed: [".mcp.json"], trace: "intact" } });
+  assert.deepEqual([replay(tampered).problems, (tampered.at(-1) as CloseRecord).verdict], [[], { result: "TAMPERED", halt: null }]);
+  const both = simulate(policyOf(), [act({ digest: D("1") }), act({ digest: D("2") })], { budgets: { max_calls: 1 }, close: "exit", watch: { files: 8, changed: [], trace: "rewritten" } });
+  assert.deepEqual((both.at(-1) as CloseRecord).verdict, { result: "TAMPERED", halt: "BUDGET_CALLS" }, "the halt is still reported");
+  assert.match(replay(simulate(policyOf(), [act()], { close: "tampered" })).problems.join("\n"), /closed as tampered, but the watch records no change/);
+  const out = (w: unknown) => replay(rechain(simulate(policyOf(), [act()], { close: "exit" }).map((r) => (r.kind === "close" ? ({ ...r, watch: w } as CloseRecord) : r)))).problems.join("\n");
+  assert.match(out({ files: 8, changed: ["../x"], trace: "intact" }), /watch\.changed: a sorted list of workspace paths/);
+  assert.match(out(undefined), /watch: files, changed and trace are required/);
+  const start = startOf(policyOf());
+  assert.match(replay(rechain([{ ...start, root: "C:/Users/x" } as TraceRecord])).problems.join("\n"), /root: the workspace, as \.\.\/ steps up/);
+  assert.match(replay(rechain([{ ...start, policy: { ...start.policy, path: "../outside.json" } } as TraceRecord])).problems.join("\n"), /policy\.path: a path inside the workspace/);
+});
+
 test("replay: a wall-clock close before the budget is spent, and a policy change in a bound session, are refused", () => {
   const early = simulate(policyOf(), [act()], { close: "wall_clock", closeAt: at(5) });
   assert.match(replay(early).problems.join("\n"), /before the wall-clock budget was spent/);

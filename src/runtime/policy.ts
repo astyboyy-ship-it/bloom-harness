@@ -27,11 +27,21 @@ export type Policy = {
 
 export class PolicyError extends Error {
   readonly problems: string[];
-  constructor(problems: string[], what = "the policy file") {
+  /** What a person does about it, when there is one thing to do. */
+  readonly hint: string | null;
+  constructor(problems: string[], what = "the policy file", hint: string | null = null) {
     super(`${what} has ${problems.length} problem${problems.length > 1 ? "s" : ""}`);
     this.problems = problems;
+    this.hint = hint;
   }
 }
+
+/** The first 12 characters of a digest, enough to tell two policies apart in a message. */
+export const short = (d: unknown): string => (typeof d === "string" ? `${d.slice(0, 12)}…` : "none");
+
+/** What to do when the policy and the Boundary proof no longer name the same digest. */
+export const DRIFT_HINT = (signed: unknown, now: string): string =>
+  `The policy changed after bloom-boundary signed it (the proof names ${short(signed)}, the policy is now ${short(now)}). Re-run bloom-boundary packet on this policy, then start the session with the new boundary-proof.json.`;
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -170,9 +180,10 @@ export function bindBoundaryProof(doc: unknown, trust: string[], policySha: stri
   if (!trust.length) p.push("the signer is not pinned: pass --boundary-trust <public key>");
   else if (signer && !trust.includes(signer)) p.push("signed by a key that is not in --boundary-trust");
   const pol = isObj(doc.policy) ? doc.policy : {};
-  if (pol.sha256 !== policySha) p.push("the policy this run would enforce is not the policy the proof signed (its digest differs)");
+  const drift = pol.sha256 !== policySha;
+  if (drift) p.push("the policy this run would enforce is not the policy the proof signed (its digest differs)");
   const gate = isObj(doc.gate) ? doc.gate.result : undefined;
   if (gate !== "PASS") p.push(`the posture check recorded ${String(gate)}, not PASS`);
-  if (p.length) throw new PolicyError(p, "the Boundary proof");
+  if (p.length) throw new PolicyError(p, "the Boundary proof", drift ? DRIFT_HINT(pol.sha256, policySha) : null);
   return { digest: digest as string, signer: signer as string, gate: "PASS", policy_sha256: policySha, issued_at: String(doc.issued_at) };
 }

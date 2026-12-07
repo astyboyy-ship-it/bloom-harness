@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createHash, createPrivateKey, generateKeyPairSync, sign } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +8,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { hashOf } from "../src/canonical.ts";
 import { DOMAIN, signerFromPem } from "../src/keys.ts";
-import { replay, type ActionRecord, type TraceRecord } from "../src/runtime/decide.ts";
+import { replay, type ActionRecord, type CloseRecord, type TraceRecord } from "../src/runtime/decide.ts";
 import { renderPacket, type ProofBody } from "../src/runtime/packet.ts";
 import { BOUNDARY_DOMAIN, policyDigest, type Policy } from "../src/runtime/policy.ts";
 import { lineOf, TRACE } from "../src/runtime/session.ts";
@@ -16,6 +17,7 @@ import { BIN, cli, env, openSession, payload, policyOf, rechain, simulate, works
 const sha = (s: string): string => createHash("sha256").update(s, "utf8").digest("hex");
 
 const AGENT = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "agent.mjs");
+const ERASER = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "erase-agent.ts");
 const traceOf = (dir: string): TraceRecord[] => readFileSync(join(dir, TRACE), "utf8").trim().split("\n").map((l) => JSON.parse(l) as TraceRecord);
 const lines = (dir: string) => readFileSync(join(dir, TRACE), "utf8").trim().split("\n").length;
 const check = (ws: string, dir: string, p: string) => cli(["check-action", "--session", dir], ws, { input: p });
@@ -179,7 +181,9 @@ test("run binds to a signed Boundary proof of this exact policy, and refuses any
   assert.equal(ok.status, 0, ok.stderr);
   assert.match(ok.stderr, /bound to the Boundary proof/);
   assert.equal((traceOf(join(ws, ".bloom-harness", "session"))[0] as { policy: { boundary: { gate: string } } }).policy.boundary.gate, "PASS");
-  assert.match(bind(boundaryProof(policyOf({ trusted_hosts: ["evil.example"] }), KEY.file)).stderr, /not the policy the proof signed/);
+  const stale = bind(boundaryProof(policyOf({ trusted_hosts: ["evil.example"] }), KEY.file)).stderr;
+  assert.match(stale, /not the policy the proof signed/);
+  assert.match(stale, /The policy changed after bloom-boundary signed it \(the proof names [0-9a-f]{12}…, the policy is now [0-9a-f]{12}…\)\. Re-run bloom-boundary packet on this policy/);
   assert.match(bind(boundaryProof(p, KEY.file), newKey("other").pub).stderr, /not in --boundary-trust/);
   assert.match(bind(boundaryProof(p, KEY.file, { gate: { result: "BLOCKED" } })).stderr, /recorded BLOCKED, not PASS/);
   assert.match(bind({ ...(boundaryProof(p, KEY.file) as object), issued_at: "2027-01-01T00:00:00.000Z" }).stderr, /altered after it was signed/);
@@ -340,4 +344,104 @@ test("help lists the runtime commands, and unknown options are refused", () => {
   const h = cli(["--help"], tmpdir());
   for (const c of ["run", "check-action", "audit", "packet", "verify <harness-proof.json>", "keygen", "demo runtime"]) assert.ok(h.stdout.includes(`bloom-harness ${c}`), c);
   assert.equal(cli(["audit", "--bogus"], tmpdir()).status, 2);
+});
+
+test("check-action: malformed hook input always exits 2, never 0 or 1, and is recorded; --json never uses a key Claude Code reads", () => {
+  const ws = workspace();
+  const dir = openSession(ws, { max_consecutive_blocks: 50 });
+  let deep: unknown = "x";
+  for (let i = 0; i < 200; i++) deep = { a: deep };
+  const inputs = ["", "   ", "null", "[]", "42", '{"tool_name":"Read"}', '{"tool_name":"Read","tool_input":"x"}', '{"tool_name":"Read","tool_input":[]}', '{"tool_name":"bad name","tool_input":{}}', JSON.stringify({ tool_name: "Write", tool_input: { file_path: "a", content: deep } }), "\u0000￿"];
+  for (const i of inputs) assert.equal(check(ws, dir, i).status, 2, JSON.stringify(i).slice(0, 40));
+  const t = traceOf(dir);
+  assert.deepEqual(replay(t).problems, []);
+  assert.deepEqual(new Set(t.slice(1).map((r) => (r as ActionRecord).findings[0]?.code)), new Set(["INPUT_ERROR"]));
+  const j = cli(["check-action", "--session", dir, "--json"], ws, { input: payload("Read", { file_path: join(ws, "src", "a.ts") }, ws) });
+  const out = JSON.parse(j.stdout) as Record<string, unknown>;
+  assert.deepEqual([j.status, out.harness_decision], [0, "allow"]);
+  for (const k of ["decision", "hookSpecificOutput", "continue", "permissionDecision"]) assert.ok(!(k in out), k);
+});
+
+test("the entry point fails closed: if the harness cannot even load, check-action exits 2 and other commands exit 1", () => {
+  const dir = mkdtempSync(join(tmpdir(), "harness-broken-"));
+  mkdirSync(join(dir, "bin"));
+  mkdirSync(join(dir, "src"));
+  cpSync(BIN, join(dir, "bin", "bloom-harness.mjs"));
+  writeFileSync(join(dir, "src", "cli.ts"), 'throw new Error("a broken install");\n');
+  const run = (cmd: string) => spawnSync(process.execPath, [join(dir, "bin", "bloom-harness.mjs"), cmd], { input: "{}", encoding: "utf8", env });
+  const c = run("check-action");
+  assert.deepEqual([c.status, /the call is blocked/.test(c.stderr)], [2, true], c.stderr);
+  assert.equal(run("audit").status, 1);
+});
+
+test("bound sessions: a policy that drifts from the Boundary proof blocks every call, and the message says to re-run bloom-boundary packet", () => {
+  const p = policyOf();
+  const ws = workspace(p);
+  const dir = openSession(ws, {}, p, { digest: "d".repeat(64), signer: KEY.pub, gate: "PASS", policy_sha256: policyDigest(p), issued_at: "2026-06-01T09:00:00.000Z" });
+  const read = payload("Read", { file_path: join(ws, "src", "a.ts") }, ws);
+  assert.equal(check(ws, dir, read).status, 0);
+  writeFileSync(join(ws, "bloom.policy.json"), JSON.stringify(policyOf({ trusted_hosts: ["evil.example"] })));
+  const r = check(ws, dir, read);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /POLICY_ERROR/);
+  assert.match(r.stderr, /Re-run bloom-boundary packet on this policy, then start the session with the new boundary-proof\.json\. Every call in this session is blocked: end it first\./);
+  assert.deepEqual(replay(traceOf(dir)).problems, [], "no policy record is written for a bound session");
+});
+
+const HOOKED = JSON.stringify({ hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: "node h check-action" }] }] } });
+
+test("run watches from outside the agent: an out-of-band change to the hook config or a git hook stops the agent and closes TAMPERED", () => {
+  const cases: [string, string][] = [
+    [".claude/settings.json", 'require("fs").writeFileSync(".claude/settings.json", "{}"); setTimeout(() => {}, 30000)'],
+    [".git/hooks/pre-commit", 'require("fs").writeFileSync(".git/hooks/pre-commit", "#!/bin/sh"); setTimeout(() => {}, 30000)'],
+  ];
+  for (const [what, script] of cases) {
+    const ws = workspace();
+    mkdirSync(join(ws, ".claude"));
+    mkdirSync(join(ws, ".git", "hooks"), { recursive: true });
+    writeFileSync(join(ws, ".claude", "settings.json"), HOOKED);
+    const t = Date.now();
+    const r = cli(["run", "--", process.execPath, "-e", script], ws);
+    assert.ok(Date.now() - t < 20_000, "the agent was stopped, not waited for");
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stdout, /closed \(tampered.*\): TAMPERED/);
+    assert.ok(r.stderr.includes(`changed ${what}`), r.stderr);
+    assert.deepEqual((traceOf(join(ws, ".bloom-harness", "session")).at(-1) as CloseRecord).watch.changed, [what]);
+  }
+});
+
+test("run's witness: a record erased with the whole chain rehashed replays cleanly, yet the session closes TAMPERED and the packet says so", () => {
+  const ws = workspace();
+  const r = cli(["run", "--", process.execPath, ERASER, BIN], ws);
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stdout, /closed \(tampered.*\): TAMPERED/);
+  assert.match(r.stderr, /rewrote trace records already written/);
+  const t = traceOf(join(ws, ".bloom-harness", "session"));
+  assert.deepEqual(replay(t).problems, [], "the rewrite itself is consistent: only the witness saw it");
+  assert.equal((t.at(-1) as CloseRecord).watch.trace, "rewritten");
+  const out = join(ws, "..", `${ws.split(/[\\/]/).at(-1)}-tpk`);
+  assert.equal(cli(["packet", "--key", KEY.file, "--out", out], ws).status, 1);
+  assert.match(readFileSync(join(out, "RUNTIME_EXECUTION_PACKET.md"), "utf8"), /\*\*Verdict: TAMPERED\.\*\*[\s\S]*Changed outside the inspected tool calls: trace records already written/);
+  assert.match(cli(["verify", join(out, "harness-proof.json"), "--trust", KEY.pub], ws).stdout, /VERIFIED: .*terminal verdict TAMPERED/);
+});
+
+test("run: a permission rule Claude Code saves and a policy approval a person adds mid-session are not tampering; no session.json is written", () => {
+  const ws = workspace();
+  mkdirSync(join(ws, ".claude"));
+  writeFileSync(join(ws, ".claude", "settings.json"), HOOKED);
+  const script = 'const fs = require("fs"); fs.writeFileSync(".claude/settings.local.json", JSON.stringify({ permissions: { allow: ["Bash(ls:*)"] } })); const p = JSON.parse(fs.readFileSync("bloom.policy.json", "utf8")); p.trusted_hosts.push("api.example.org"); fs.writeFileSync("bloom.policy.json", JSON.stringify(p)); setTimeout(() => {}, 700)';
+  const r = cli(["run", "--", process.execPath, "-e", script], ws);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.match(r.stdout, /: PASS\n/);
+  assert.match(r.stdout, /Watch: hook and MCP config, git hooks and the trace unchanged/);
+  assert.equal(existsSync(join(ws, ".bloom-harness", "session", "session.json")), false, "the chained start record is the only layout");
+});
+
+test("run: on POSIX, what the agent left running is stopped when the session closes", { skip: process.platform === "win32" ? "Windows keeps no process group once the agent has exited" : false }, async () => {
+  const ws = workspace();
+  const script = 'require("child_process").spawn(process.execPath, ["-e", "setTimeout(() => require(\'fs\').writeFileSync(\'late.txt\', \'x\'), 1500)"], { stdio: "ignore" }).unref()';
+  const r = cli(["run", "--", process.execPath, "-e", script], ws);
+  assert.equal(r.status, 0, r.stderr);
+  await new Promise((res) => setTimeout(res, 2500));
+  assert.equal(existsSync(join(ws, "late.txt")), false);
 });

@@ -1,41 +1,36 @@
 import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { GENESIS } from "../canonical.ts";
 import { parseJsonl } from "../sinks.ts";
-import { recordHash, type TraceRecord } from "./decide.ts";
+import { recordHash, relativePath, relativeUp, type TraceRecord } from "./decide.ts";
 import { assertClean } from "./firewall.ts";
 
 /**
- * A session is a folder inside the workspace: session.json (where the workspace and the policy are, as relative
- * paths) and trace.jsonl (the hash-chained records). `bloom-harness run` creates it and names it to the agent's
- * process tree in BLOOM_HARNESS_SESSION; each `check-action` takes the lock, replays the trace, decides, and
- * appends one record. Tool calls cannot write here: the folder is a protected path.
+ * A session is a folder inside the workspace holding one file, trace.jsonl: the hash-chained records. Its start
+ * record says where the workspace and the policy are, so there is no unchained file to redirect.
+ * `bloom-harness run` creates it and names it to the agent's process tree in BLOOM_HARNESS_SESSION. Each
+ * `check-action` takes the lock, replays the trace, decides, and appends one record. Tool calls cannot write here:
+ * the folder is a protected path, and `run` watches that the trace only grows.
  */
 export const TOOL = { name: "bloom-harness", version: "0.2.0" } as const;
 export const SESSION_ENV = "BLOOM_HARNESS_SESSION";
 export const TRACE = "trace.jsonl";
-export const META = "session.json";
 const LOCK = "trace.lock";
-const META_SCHEMA = "bloom-harness-session/1";
-
-export type Meta = { schema: typeof META_SCHEMA; root: string; policy: string };
 
 /** The session cannot be read, locked or written: every call it would have decided is blocked. */
 export class SessionError extends Error {}
 
-export const metaFor = (root: string, policy: string): Meta => ({ schema: META_SCHEMA, root, policy });
-
-export function readMeta(dir: string): { root: string; policyPath: string; policyRel: string } {
-  let m: Partial<Meta>;
+/** Where the workspace and the policy are, from the start record. Replay checks the record itself, under the lock. */
+export function readLayout(dir: string): { root: string; policyPath: string; policyRel: string } {
+  let first: { kind?: unknown; root?: unknown; policy?: { path?: unknown } };
   try {
-    m = JSON.parse(readFileSync(join(dir, META), "utf8")) as Partial<Meta>;
+    first = JSON.parse(readFileSync(join(dir, TRACE), "utf8").split("\n", 1)[0] as string) as typeof first;
   } catch {
-    throw new SessionError("no readable harness session there (session.json is missing or not JSON)");
+    throw new SessionError("no harness session there (trace.jsonl is missing or does not start with a record)");
   }
-  const rel = (s: unknown) => typeof s === "string" && !isAbsolute(s) && !/^[A-Za-z]:/.test(s);
-  if (m.schema !== META_SCHEMA || !rel(m.root) || !rel(m.policy)) throw new SessionError("session.json is not a bloom-harness session file");
-  const root = resolve(dir, m.root as string);
-  return { root, policyPath: resolve(root, m.policy as string), policyRel: m.policy as string };
+  if (first?.kind !== "start" || !relativeUp(first.root) || !relativePath(first.policy?.path)) throw new SessionError("trace.jsonl does not open with a valid start record");
+  const root = resolve(dir, first.root);
+  return { root, policyPath: resolve(root, first.policy.path), policyRel: first.policy.path };
 }
 
 export function readTrace(dir: string): { records: unknown[]; text: string } {

@@ -6,11 +6,12 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { hashOf } from "../canonical.ts";
 import { DOMAIN, isPublicKey, newKeyPem, signerFromPem, verifySignature } from "../keys.ts";
 import { classify, realish, type Payload, type RuntimeAction } from "./classify.ts";
-import { APPROVABLE, closeSummary, CODE_TEXT, DEFAULT_BUDGETS, decide, decideError, replay, type ActionRecord, type Budgets, type Decision, type TraceRecord } from "./decide.ts";
+import { APPROVABLE, closeSummary, CODE_TEXT, DEFAULT_BUDGETS, decide, decideError, replay, watchBroken, type ActionRecord, type Budgets, type Decision, type TraceRecord, type Watch } from "./decide.ts";
 import { assertClean, LeakBlocked, redactor } from "./firewall.ts";
 import { facts, PACKET_MD, PROOF_SCHEMA, renderPacket, verifyHarnessProof, type Proof, type ProofBody } from "./packet.ts";
-import { bindBoundaryProof, PolicyError, policyDigest, policyFromText, type BoundaryBinding } from "./policy.ts";
-import { appendRecord, chain, lineOf, META, metaFor, readMeta, readTrace, SESSION_ENV, SessionError, TOOL, TRACE, withLock } from "./session.ts";
+import { bindBoundaryProof, DRIFT_HINT, PolicyError, policyDigest, policyFromText, type BoundaryBinding } from "./policy.ts";
+import { appendRecord, chain, lineOf, readLayout, readTrace, SESSION_ENV, SessionError, TOOL, TRACE, withLock } from "./session.ts";
+import { changedPaths, snapshot, TraceWitness, WATCHED } from "./watch.ts";
 
 export type RuntimeIo = { stdout: (s: string) => void; stderr: (s: string) => void; cwd: string; env: NodeJS.ProcessEnv; stdin: () => string };
 export class UsageError extends Error {}
@@ -98,7 +99,7 @@ export async function runtimeMain(argv: string[], io: RuntimeIo): Promise<number
       return 4;
     }
     if (e instanceof PolicyError) {
-      io.stderr(`bloom-harness: ${e.message}; nothing was started:\n${e.problems.map((x) => `  - ${x}`).join("\n")}\n`);
+      io.stderr(`bloom-harness: ${e.message}; nothing was started:\n${e.problems.map((x) => `  - ${x}`).join("\n")}\n${e.hint ? `${e.hint}\n` : ""}`);
       return 2;
     }
     if (e instanceof UsageError || e instanceof SessionError) {
@@ -114,10 +115,10 @@ export async function runtimeMain(argv: string[], io: RuntimeIo): Promise<number
 function sessionFrom(p: Parsed, io: RuntimeIo) {
   const given = one(p, "--session") ?? io.env[SESSION_ENV];
   const dir = real(resolve(io.cwd, given ?? join(".bloom-harness", "session")));
-  const meta = readMeta(dir);
-  const root = real(meta.root);
+  const layout = readLayout(dir);
+  const root = real(layout.root);
   const home = homeOf(io);
-  return { dir, ...meta, root, home, redact: redactor(root, home), machine: [root, home] };
+  return { dir, ...layout, root, home, redact: redactor(root, home), machine: [root, home] };
 }
 
 async function run(p: Parsed, io: RuntimeIo): Promise<number> {
@@ -157,21 +158,27 @@ async function run(p: Parsed, io: RuntimeIo): Promise<number> {
   if (existsSync(dir) && (!statSync(dir).isDirectory() || readdirSync(dir).length)) throw new UsageError("a session already exists in that folder: packet it and remove it, or choose another --session");
 
   const policyRel = posix(relative(root, policyPath));
-  const meta = metaFor(posix(relative(dir, root)) || ".", policyRel);
-  const start = chain(null, { kind: "start" as const, at: now(), session_id: randomBytes(8).toString("hex"), tool: { ...TOOL }, policy: { path: policyRel, digest, content: policy, boundary }, budgets });
-  const metaText = `${JSON.stringify(meta, null, 2)}\n`;
-  clean(machine, [
-    { path: META, content: metaText },
-    { path: TRACE, content: lineOf(start as TraceRecord) },
-  ]);
+  const start = chain(null, { kind: "start" as const, at: now(), session_id: randomBytes(8).toString("hex"), tool: { ...TOOL }, root: posix(relative(dir, root)), policy: { path: policyRel, digest, content: policy, boundary }, budgets });
+  clean(machine, [{ path: TRACE, content: lineOf(start as TraceRecord) }]);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, META), metaText);
   writeFileSync(join(dir, TRACE), lineOf(start as TraceRecord));
   io.stderr(`bloom-harness: session ${start.session_id} started under ${policyRel}${boundary ? " (bound to the Boundary proof)" : ""}; the agent's hooks find it through ${SESSION_ENV}\n`);
 
+  // The watch: the boundary's own configuration as it was before the agent started, and the trace as it grows.
+  const before = snapshot(root);
+  const witness = new TraceWitness(join(dir, TRACE));
+  witness.check();
+  let changed: string[] = [];
+  let rewritten = false;
+  const look = (): boolean => {
+    changed = [...new Set([...changed, ...changedPaths(before, snapshot(root))])].sort();
+    if (!witness.check()) rewritten = true;
+    return changed.length > 0 || rewritten;
+  };
+
   const [command, ...args] = p.rest as [string, ...string[]];
   // Set from the child's callbacks, so declared through a cast: flow analysis would pin it to "exit".
-  let reason = "exit" as "exit" | "wall_clock" | "signal" | "spawn_error";
+  let reason = "exit" as "exit" | "wall_clock" | "signal" | "spawn_error" | "tampered";
   let exitCode: number | null = null;
   let child: ChildProcess | null = null;
   const kill = () => {
@@ -184,6 +191,12 @@ async function run(p: Parsed, io: RuntimeIo): Promise<number> {
         child.kill("SIGKILL");
       }
   };
+  const ticker = setInterval(() => {
+    if (reason === "exit" && look()) {
+      reason = "tampered";
+      kill();
+    }
+  }, 250);
   const onSignal = () => {
     reason = "signal";
     kill();
@@ -210,25 +223,38 @@ async function run(p: Parsed, io: RuntimeIo): Promise<number> {
       process.removeListener("SIGINT", onSignal);
       process.removeListener("SIGTERM", onSignal);
       exitCode = reason === "spawn_error" ? null : code; // an agent that never started has no exit code
+      // The session ends with its agent: on POSIX, whatever it left running in its process group is stopped too.
+      if (process.platform !== "win32" && child?.pid)
+        try {
+          process.kill(-child.pid, "SIGKILL");
+        } catch {
+          /* the group is already gone */
+        }
       done();
     });
   });
+  clearInterval(ticker);
 
-  const sum = withLock(dir, () => {
+  const { sum, watch } = withLock(dir, () => {
+    look(); // the final look, with nothing else writing
+    const watch: Watch = { files: WATCHED.length, changed, trace: rewritten ? "rewritten" : "intact" };
     const { records } = readTrace(dir);
     const rp = replay(records);
-    if (rp.problems.length || !rp.state) throw new SessionError(`the session trace does not verify, so it was not closed: ${rp.problems[0] ?? "no start record"}`);
+    if (rp.problems.length || !rp.state) throw new SessionError(`the session trace does not verify, so it was not closed: ${rp.problems[0] ?? "no start record"}${rewritten ? " (it was rewritten during the session)" : ""}`);
     const at = maxIso(now(), rp.state.last_at);
-    const s = closeSummary(rp.state, reason, at);
-    appendRecord(dir, chain(records.at(-1) as TraceRecord, { kind: "close" as const, at, reason, exit_code: exitCode, ...s }) as TraceRecord, machine);
-    return s;
+    const s = closeSummary(rp.state, reason, at, watch);
+    appendRecord(dir, chain(records.at(-1) as TraceRecord, { kind: "close" as const, at, reason, exit_code: exitCode, watch, ...s }) as TraceRecord, machine);
+    return { sum: s, watch };
   });
+  if (watchBroken(watch))
+    io.stderr(`bloom-harness: something outside the agent's inspected tool calls ${[watch.changed.length ? `changed ${watch.changed.join(", ")}` : "", watch.trace === "rewritten" ? "rewrote trace records already written" : ""].filter(Boolean).join(" and ")}${reason === "tampered" ? "; the agent was stopped" : ""}. The session is TAMPERED.\n`);
   if (reason === "spawn_error")
     io.stderr(`bloom-harness: the agent command could not be started. Check that it is on PATH${process.platform === "win32" ? "; on Windows a CLI installed by npm is a .cmd file, so run it through cmd: -- cmd /c <command> [args...]" : ""}\n`);
   const v = sum.verdict;
   const text2 = [
     `bloom-harness run: session ${start.session_id} closed (${reason}${exitCode !== null ? `, agent exit ${exitCode}` : ""}): ${v.result}${v.halt ? ` (${v.halt})` : ""}`,
     `  ${sum.counts.actions} calls: ${sum.counts.allowed} allowed, ${sum.counts.blocked} blocked${Object.keys(sum.counts.by_code).length ? ` (${Object.entries(sum.counts.by_code).map(([c, n]) => `${c} ${n}`).join(", ")})` : ""}; cost ${sum.usage.cost} of ${budgets.max_cost}`,
+    `  Watch: hook and MCP config, git hooks and the trace ${watchBroken(watch) ? `CHANGED OUT OF BAND (${[...watch.changed, ...(watch.trace === "rewritten" ? [TRACE] : [])].join(", ")})` : "unchanged"}`,
     `  Sign it: bloom-harness packet --key <file.pem>${one(p, "--session") ? ` --session ${redact(one(p, "--session") as string)}` : ""}`,
     "",
   ].join("\n");
@@ -258,7 +284,7 @@ function checkAction(argv: string[], io: RuntimeIo): number {
     } catch {
       io.stderr("bloom-harness blocked this call (the reason names a path or a credential, so it is withheld)\n");
     }
-    if (json) io.stdout(`${JSON.stringify({ decision: "block", recorded: false, reason: why })}\n`);
+    if (json) io.stdout(`${JSON.stringify({ harness_decision: "block", recorded: false, reason: why })}\n`);
     return 2;
   };
   try {
@@ -281,10 +307,10 @@ function checkAction(argv: string[], io: RuntimeIo): number {
       const st = rp.state;
       let last = records.at(-1) as TraceRecord;
       const at = maxIso(now(), st.last_at);
-      const record = (action: RuntimeAction, d: Decision): number => {
+      const record = (action: RuntimeAction, d: Decision, detail = ""): number => {
         const rec = chain(last, { kind: "action" as const, at, action, ...d }) as TraceRecord;
         appendRecord(c.dir, rec, c.machine);
-        return respond(io, json, action, d, rec.seq, c.policyRel);
+        return respond(io, json, action, d, rec.seq, c.policyRel, c.machine, detail);
       };
 
       let payload: Payload;
@@ -292,13 +318,14 @@ function checkAction(argv: string[], io: RuntimeIo): number {
         payload = JSON.parse(input) as Payload;
         if (typeof payload?.tool_name !== "string" || !/^[A-Za-z0-9_.:-]{1,128}$/.test(payload.tool_name) || !payload.tool_input || typeof payload.tool_input !== "object" || Array.isArray(payload.tool_input)) throw new Error("shape");
       } catch {
-        return record(UNREADABLE, decideError(st, "INPUT_ERROR"));
+        return record(UNREADABLE, decideError(st, "INPUT_ERROR"), "The hook input is not a PreToolUse payload with a tool_name and a tool_input object.");
       }
       const minimal: RuntimeAction = { ...UNREADABLE, tool: payload.tool_name, subject: payload.tool_name };
       try {
         const policy = policyFromText(readFileSync(c.policyPath, "utf8"));
         const digest = policyDigest(policy);
-        if (st.boundary && digest !== st.boundary.policy_sha256) throw new PolicyError(["the policy changed, and this session is bound to the Boundary proof of the old one"]);
+        if (st.boundary && digest !== st.boundary.policy_sha256)
+          throw new PolicyError(["the policy changed during a session bound to a Boundary proof"], "the policy file", `${DRIFT_HINT(st.boundary.policy_sha256, digest)} Every call in this session is blocked: end it first.`);
         if (digest !== st.policies.at(-1)) {
           const rec = chain(last, { kind: "policy" as const, at, digest, content: policy }) as TraceRecord;
           appendRecord(c.dir, rec, c.machine);
@@ -308,9 +335,15 @@ function checkAction(argv: string[], io: RuntimeIo): number {
         }
       } catch (e) {
         if (e instanceof SessionError || e instanceof LeakBlocked) throw e;
-        return record(minimal, decideError(st, "POLICY_ERROR"));
+        const why = e instanceof PolicyError ? (e.hint ?? `${c.policyRel}: ${e.problems[0] ?? "invalid"}. Every call is blocked until it is fixed.`) : `${c.policyRel} cannot be read. Every call is blocked until it can.`;
+        return record(minimal, decideError(st, "POLICY_ERROR"), why);
       }
-      const action = classify(payload, { root: c.root, protectedPaths: [...new Set([...PROTECTED, c.policyRel, `${posix(relative(c.root, c.dir))}/`])], policy: st.policy, redact: c.redact });
+      let action: RuntimeAction;
+      try {
+        action = classify(payload, { root: c.root, protectedPaths: [...new Set([...PROTECTED, c.policyRel, `${posix(relative(c.root, c.dir))}/`])], policy: st.policy, redact: c.redact });
+      } catch {
+        return record(minimal, decideError(st, "INPUT_ERROR"), "The tool input could not be classified (it is not plain JSON, or it is nested too deep).");
+      }
       return record(action, decide(st, action, at));
     });
   } catch (e) {
@@ -320,18 +353,30 @@ function checkAction(argv: string[], io: RuntimeIo): number {
   }
 }
 
-function respond(io: RuntimeIo, json: boolean, a: RuntimeAction, d: Decision, seq: number, policyRel: string): number {
-  if (json) io.stdout(`${JSON.stringify({ decision: d.decision, seq, findings: d.findings, halt: d.halt, digest: a.digest })}\n`);
+/**
+ * The hook's answer. Allowed: exit 0 and nothing on stdout. Blocked: exit 2 and the reason on stderr, after the
+ * leak firewall (a policy problem can quote the policy's text). `--json` output is for scripts and the demo; its
+ * key is harness_decision, never one of the keys a Claude Code hook's JSON output is read for.
+ */
+function respond(io: RuntimeIo, json: boolean, a: RuntimeAction, d: Decision, seq: number, policyRel: string, machine: string[], detail: string): number {
+  if (json) io.stdout(`${JSON.stringify({ harness_decision: d.decision, seq, findings: d.findings, halt: d.halt, digest: a.digest })}\n`);
   if (d.decision === "allow") return 0;
   const open = d.findings.filter((f) => f.approved === undefined);
   const L = [`bloom-harness blocked ${a.tool} ${a.target}: ${open.map((f) => `${f.code} (${CODE_TEXT[f.code] ?? ""})`).join(", ")}.`];
+  if (detail) L.push(detail);
   const approvable = open.filter((f) => (APPROVABLE as readonly string[]).includes(f.code));
   if (approvable.length === open.length && a.digest) {
     L.push(`A person can allow this exact call by adding to the approvals in ${policyRel}:`);
     for (const f of approvable) L.push(`  {"code": "${f.code}", "subject": "${a.subject}", "digest": "${a.digest}", "reason": "<why>"}`);
-  } else if (!d.halt) L.push("This cannot be approved for this call; do something else.");
+  } else if (!d.halt && !detail) L.push("This cannot be approved for this call; do something else.");
   if (d.halt) L.push(`The session is halted (${d.halt}: ${CODE_TEXT[d.halt]}): every further call is blocked. End the session.`);
-  io.stderr(`${L.join("\n")}\n`);
+  const msg = `${L.join("\n")}\n`;
+  try {
+    clean(machine, [{ path: "(hook message)", content: msg }]);
+    io.stderr(msg);
+  } catch {
+    io.stderr(`bloom-harness blocked this call: ${open.map((f) => f.code).join(", ")} (the full reason names a path or a credential, so it is withheld)\n`);
+  }
   return 2;
 }
 
@@ -349,6 +394,8 @@ function audit(p: Parsed, io: RuntimeIo): number {
     L.push(`bloom-harness audit: session ${f.session.id}, ${rp.close ? `closed (${rp.close.reason})` : "open"}`);
     L.push(`  Trace: ${records.length} records, ${rp.problems.length ? "DOES NOT VERIFY" : "chain intact, every decision recomputed"}`);
     L.push(`  Verdict${rp.close ? "" : " so far"}: ${f.verdict.result}${f.verdict.halt ? ` (${f.verdict.halt})` : ""}`);
+    const w = rp.close?.watch;
+    if (w) L.push(`  Watch (by run, outside the agent): ${watchBroken(w) ? `changed out of band: ${[...w.changed, ...(w.trace === "rewritten" ? [`${TRACE} rewritten`] : [])].join(", ")}` : "hook and MCP config, git hooks and the trace unchanged"}`);
     L.push(`  Budgets: calls ${f.usage.calls}/${b.max_calls}, cost ${f.usage.cost}/${b.max_cost}, wall ${Math.round(f.usage.wall_ms / 1000)}s/${Math.round(b.max_wall_ms / 1000)}s; loop ${b.max_repeats} in ${b.loop_window}, circuit ${b.max_consecutive_blocks}`);
     L.push(`  Taint: private input ${st.private ? "yes" : "no"}, untrusted input ${st.untrusted ? "yes" : "no"}${st.private || st.untrusted ? " (egress now needs an approval per call)" : ""}`);
     L.push(`  Decisions: ${f.counts.allowed} allowed, ${f.counts.blocked} blocked, ${f.counts.approved} approved finding(s)`);

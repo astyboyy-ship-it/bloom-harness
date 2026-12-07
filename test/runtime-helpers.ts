@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { RuntimeAction } from "../src/runtime/classify.ts";
-import { apply, closeSummary, decide, DEFAULT_BUDGETS, initState, type Budgets, type StartRecord, type TraceRecord } from "../src/runtime/decide.ts";
+import { apply, closeSummary, decide, DEFAULT_BUDGETS, initState, type Budgets, type StartRecord, type TraceRecord, type Watch } from "../src/runtime/decide.ts";
 import { policyDigest, POLICY_SCHEMA, type BoundaryBinding, type Policy } from "../src/runtime/policy.ts";
-import { chain, lineOf, META, metaFor, TOOL, TRACE } from "../src/runtime/session.ts";
+import { chain, lineOf, TOOL, TRACE } from "../src/runtime/session.ts";
 
 export const BIN = join(dirname(fileURLToPath(import.meta.url)), "..", "bin", "bloom-harness.mjs");
 export const T0 = "2026-06-01T10:00:00.000Z";
@@ -15,13 +15,16 @@ export const at = (sec: number): string => new Date(Date.parse(T0) + sec * 1000)
 export const policyOf = (over: Partial<Policy> = {}): Policy => ({ schema: POLICY_SCHEMA, trusted_hosts: ["docs.example.org"], ...over });
 
 export function startOf(policy: Policy, budgets: Partial<Budgets> = {}, boundary: BoundaryBinding | null = null, when = T0): StartRecord {
-  return chain(null, { kind: "start" as const, at: when, session_id: "0123456789abcdef", tool: { ...TOOL }, policy: { path: "bloom.policy.json", digest: policyDigest(policy), content: policy, boundary }, budgets: { ...DEFAULT_BUDGETS, ...budgets } }) as StartRecord;
+  return chain(null, { kind: "start" as const, at: when, session_id: "0123456789abcdef", tool: { ...TOOL }, root: "../..", policy: { path: "bloom.policy.json", digest: policyDigest(policy), content: policy, boundary }, budgets: { ...DEFAULT_BUDGETS, ...budgets } }) as StartRecord;
 }
 
 export const act = (over: Partial<RuntimeAction> = {}): RuntimeAction => ({ tool: "Read", subject: "Read", caps: ["read"], target: "src/a.ts", hosts: [], facts: [], digest: "a".repeat(64), ...over });
 
 /** A trace written exactly as check-action and run write one: decide, apply, chain; then an optional close. */
-export function simulate(policy: Policy, actions: RuntimeAction[], o: { budgets?: Partial<Budgets>; close?: "exit" | "wall_clock"; closeAt?: string } = {}): TraceRecord[] {
+/** A watch that saw nothing change. */
+export const QUIET: Watch = { files: 8, changed: [], trace: "intact" };
+
+export function simulate(policy: Policy, actions: RuntimeAction[], o: { budgets?: Partial<Budgets>; close?: "exit" | "wall_clock" | "tampered"; closeAt?: string; watch?: Watch } = {}): TraceRecord[] {
   const start = startOf(policy, o.budgets);
   const st = initState(start);
   const out: TraceRecord[] = [start];
@@ -33,7 +36,7 @@ export function simulate(policy: Policy, actions: RuntimeAction[], o: { budgets?
   });
   if (o.close) {
     const t = o.closeAt ?? at(actions.length + 1);
-    out.push(chain(out.at(-1) as TraceRecord, { kind: "close" as const, at: t, reason: o.close, exit_code: 0, ...closeSummary(st, o.close, t) }) as TraceRecord);
+    out.push(chain(out.at(-1) as TraceRecord, { kind: "close" as const, at: t, reason: o.close, exit_code: 0, watch: o.watch ?? QUIET, ...closeSummary(st, o.close, t, o.watch ?? QUIET) }) as TraceRecord);
   }
   return out;
 }
@@ -69,7 +72,6 @@ export function workspace(policy: Policy | string = policyOf()): string {
 export function openSession(ws: string, budgets: Partial<Budgets> = {}, policy?: Policy, boundary: BoundaryBinding | null = null): string {
   const dir = join(ws, ".bloom-harness", "session");
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, META), `${JSON.stringify(metaFor("../..", "bloom.policy.json"), null, 2)}\n`);
   writeFileSync(join(dir, TRACE), lineOf(startOf(policy ?? policyOf(), budgets, boundary, new Date().toISOString())));
   return dir;
 }

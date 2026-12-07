@@ -64,11 +64,22 @@ export type Finding = { code: string; approved?: string };
 export type Decision = { decision: "allow" | "block"; findings: Finding[]; halt: string | null; cost: number };
 
 type Base = { seq: number; prev: string; at: string; hash: string };
-export type StartRecord = Base & { kind: "start"; session_id: string; tool: { name: string; version: string }; policy: { path: string; digest: string; content: Policy; boundary: BoundaryBinding | null }; budgets: Budgets };
+/**
+ * The start record is the session's only layout file: `root` is the workspace, relative to the session folder,
+ * and `policy.path` the policy, relative to the workspace. check-action reads both from here, inside the chain,
+ * so neither can be redirected without rewriting the trace (which `run` watches).
+ */
+export type StartRecord = Base & { kind: "start"; session_id: string; tool: { name: string; version: string }; root: string; policy: { path: string; digest: string; content: Policy; boundary: BoundaryBinding | null }; budgets: Budgets };
 export type PolicyRecord = Base & { kind: "policy"; digest: string; content: Policy };
 export type ActionRecord = Base & { kind: "action"; action: RuntimeAction } & Decision;
-export const CLOSE_REASONS = ["exit", "wall_clock", "signal", "spawn_error"] as const;
-export type CloseRecord = Base & { kind: "close"; reason: (typeof CLOSE_REASONS)[number]; exit_code: number | null } & Summary;
+export const CLOSE_REASONS = ["exit", "wall_clock", "signal", "spawn_error", "tampered"] as const;
+/**
+ * What `run` saw from outside the agent: how many of the boundary's own configuration files it watched, which of
+ * them changed during the session, and whether every trace record it had read was still there, byte for byte.
+ */
+export type Watch = { files: number; changed: string[]; trace: "intact" | "rewritten" };
+export type CloseRecord = Base & { kind: "close"; reason: (typeof CLOSE_REASONS)[number]; exit_code: number | null; watch: Watch } & Summary;
+export const watchBroken = (w: Watch): boolean => w.changed.length > 0 || w.trace !== "intact";
 export type TraceRecord = StartRecord | PolicyRecord | ActionRecord | CloseRecord;
 
 export type State = {
@@ -165,11 +176,12 @@ export function apply(s: State, a: RuntimeAction, d: Decision, at: string): void
   if (d.halt) s.halted = d.halt;
 }
 
-export type Verdict = { result: "PASS" | "BLOCKED" | "HALTED" | "INCOMPLETE"; halt: string | null };
+/** TAMPERED: something outside the inspected tool calls changed the boundary's configuration or the trace. */
+export type Verdict = { result: "PASS" | "BLOCKED" | "HALTED" | "TAMPERED" | "INCOMPLETE"; halt: string | null };
 export type Summary = { verdict: Verdict; usage: { calls: number; cost: number; wall_ms: number }; counts: { actions: number; allowed: number; blocked: number; approved: number; by_code: Record<string, number> } };
 
-export function summarize(s: State, closed: boolean): Summary {
-  const result = !closed ? "INCOMPLETE" : s.halted ? "HALTED" : s.blocked ? "BLOCKED" : "PASS";
+export function summarize(s: State, closed: boolean, watch: Watch | null = null): Summary {
+  const result = !closed ? "INCOMPLETE" : watch && watchBroken(watch) ? "TAMPERED" : s.halted ? "HALTED" : s.blocked ? "BLOCKED" : "PASS";
   return {
     verdict: { result, halt: s.halted },
     usage: { calls: s.calls, cost: s.cost, wall_ms: Date.parse(s.last_at) - Date.parse(s.started_at) },
@@ -178,10 +190,10 @@ export function summarize(s: State, closed: boolean): Summary {
 }
 
 /** The session's last state: a run stopped by the wall clock is halted for it, if nothing halted it before. */
-export function closeSummary(s: State, reason: string, at: string): Summary {
+export function closeSummary(s: State, reason: string, at: string, watch: Watch): Summary {
   if (reason === "wall_clock") s.halted ??= "BUDGET_WALL";
   s.last_at = at;
-  return summarize(s, true);
+  return summarize(s, true, watch);
 }
 
 export const recordHash =(r: Omit<TraceRecord, "hash"> | TraceRecord): string => hashOf(without(r as TraceRecord, "hash"));
@@ -195,6 +207,18 @@ export function budgetProblems(b: unknown): string[] {
   for (const k of ["max_calls", "max_wall_ms", "max_cost", "max_repeats", "loop_window", "max_consecutive_blocks"]) if (!posInt(b[k])) p.push(`budgets.${k}: expected a positive whole number`);
   if (!isObj(b.weights) || CAPS.some((c) => !Number.isSafeInteger((b.weights as Record<string, unknown>)[c]) || ((b.weights as Record<string, number>)[c] as number) < 0) || Object.keys(b.weights).length !== CAPS.length) p.push("budgets.weights: a whole-number weight for each capability");
   return p;
+}
+
+/** `..`, `../..`: the session folder sits inside the workspace, so the way back is only steps up. */
+export const relativeUp = (s: unknown): s is string => typeof s === "string" && /^\.\.(?:\/\.\.)*$/.test(s);
+/** A forward-slash path inside the workspace: no drive, no leading slash, no `..` segment. */
+export const relativePath = (s: unknown): s is string => typeof s === "string" && s.length > 0 && !/^[A-Za-z]:|^\/|\\/.test(s) && !s.split("/").some((x) => x === ".." || x === "");
+
+function watchProblems(w: unknown): string | null {
+  if (!isObj(w) || !Number.isSafeInteger(w.files) || (w.files as number) < 0 || (w.trace !== "intact" && w.trace !== "rewritten")) return "watch: files, changed and trace are required";
+  const c = w.changed;
+  if (!Array.isArray(c) || !c.every(relativePath) || canonicalize(c) !== canonicalize([...new Set(c)].sort())) return "watch.changed: a sorted list of workspace paths";
+  return null;
 }
 
 function actionProblems(a: unknown): string[] {
@@ -236,6 +260,8 @@ export function replay(records: unknown[]): Replay {
     if (i === 0) {
       if (r.kind !== "start") return problems.push(`${at}: the trace does not open with a start record`);
       const b = budgetProblems(r.budgets);
+      if (!relativeUp(r.root)) b.push("root: the workspace, as ../ steps up from the session folder");
+      if (!relativePath(r.policy?.path)) b.push("policy.path: a path inside the workspace");
       let digestOk = false;
       try {
         digestOk = policyDigest(parsePolicy(r.policy?.content)) === r.policy.digest;
@@ -273,7 +299,10 @@ export function replay(records: unknown[]): Replay {
     } else if (r.kind === "close") {
       if (!(CLOSE_REASONS as readonly string[]).includes(r.reason)) problems.push(`${at}: unknown close reason`);
       if (r.reason === "wall_clock" && Date.parse(r.at) - Date.parse(st.started_at) < st.budgets.max_wall_ms) problems.push(`${at}: closed for the wall clock before the wall-clock budget was spent`);
-      const sum = closeSummary(st, r.reason, r.at);
+      const wp = watchProblems(r.watch);
+      if (wp) return problems.push(`${at}: ${wp}`);
+      if (r.reason === "tampered" && !watchBroken(r.watch)) problems.push(`${at}: closed as tampered, but the watch records no change`);
+      const sum = closeSummary(st, r.reason, r.at, r.watch);
       if (canonicalize({ verdict: r.verdict, usage: r.usage, counts: r.counts }) !== canonicalize(sum)) problems.push(`${at}: the recorded verdict or counts do not follow from the trace, which gives ${sum.verdict.result}${sum.verdict.halt ? ` (${sum.verdict.halt})` : ""}`);
       close = r;
     } else problems.push(`${at}: unknown record kind`);
