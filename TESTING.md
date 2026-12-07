@@ -94,8 +94,6 @@ so one intent can need several approvals. The README explains why.
 - **Shell labels can be wrong (#7).** `2>&1` can show up as a program named `1`.
 - **Windows:** processes an agent leaves running after it exits are not stopped (#9). An npm-installed `claude`
   needs `-- cmd /c`, as above.
-- **Repository hygiene:** the repository has no LICENSE file and no description yet. Treat it as source to
-  evaluate.
 
 ## 4. Feedback that helps most
 
