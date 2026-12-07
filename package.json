@@ -1,6 +1,6 @@
 {
   "name": "bloom-harness",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "A gate at the tool-call boundary of agent runs: a fail-closed runtime boundary (policy-bound sessions, budgets, a leak firewall, signed and offline-verifiable traces) and a mandate kernel (signed mandates, clamps, signed receipts).",
   "type": "module",

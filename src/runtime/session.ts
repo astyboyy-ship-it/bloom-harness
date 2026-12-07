@@ -12,7 +12,7 @@ import { assertClean } from "./firewall.ts";
  * `check-action` takes the lock, replays the trace, decides, and appends one record. Tool calls cannot write here:
  * the folder is a protected path, and `run` watches that the trace only grows.
  */
-export const TOOL = { name: "bloom-harness", version: "0.2.0" } as const;
+export const TOOL = { name: "bloom-harness", version: "0.3.0" } as const;
 export const SESSION_ENV = "BLOOM_HARNESS_SESSION";
 export const TRACE = "trace.jsonl";
 const LOCK = "trace.lock";

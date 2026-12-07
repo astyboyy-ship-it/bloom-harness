@@ -47,9 +47,15 @@ The posture check and the attestation are on those repositories' `feat/posture-g
      "deny_capabilities": ["spend"]
    }
    ```
-2. Add the hook to the project's `.claude/settings.json`:
+2. Add the hooks to the project's `.claude/settings.json`. `check-action` decides each call before it runs;
+   `record-outcome` records what happened to it afterwards (see [Decision and outcome](#decision-and-outcome)):
    ```json
-   { "hooks": { "PreToolUse": [ { "matcher": "*", "hooks": [ { "type": "command", "command": "node /path/to/bloom-harness/bin/bloom-harness.mjs check-action", "timeout": 30, "onFailure": "block" } ] } ] } }
+   { "hooks": {
+       "PreToolUse":         [ { "matcher": "*", "hooks": [ { "type": "command", "command": "node /path/to/bloom-harness/bin/bloom-harness.mjs check-action", "timeout": 30, "onFailure": "block" } ] } ],
+       "PostToolUse":        [ { "matcher": "*", "hooks": [ { "type": "command", "command": "node /path/to/bloom-harness/bin/bloom-harness.mjs record-outcome", "timeout": 30 } ] } ],
+       "PostToolUseFailure": [ { "matcher": "*", "hooks": [ { "type": "command", "command": "node /path/to/bloom-harness/bin/bloom-harness.mjs record-outcome", "timeout": 30 } ] } ],
+       "PermissionRequest":  [ { "matcher": "*", "hooks": [ { "type": "command", "command": "node /path/to/bloom-harness/bin/bloom-harness.mjs record-outcome", "timeout": 30 } ] } ]
+   } }
    ```
 3. Run the agent inside a session, then sign it and check it:
    ```sh
@@ -99,14 +105,43 @@ the policy and the session so far.
 | `BUDGET_CALLS`, `BUDGET_COST`, `BUDGET_WALL` | the call, cost or wall-clock budget is spent; halts the session | never |
 | `CIRCUIT_OPEN` | `--max-blocks` blocked calls in a row (default 5); halts the session | never |
 
-**Approvals** reuse the policy's own `approvals` list, unchanged. A blocked call's message prints the lines to
-add, such as `{"code": "EXEC_UNAPPROVED", "subject": "Bash", "digest": "<that exact call>", "reason": "..."}`,
-and `expires` is optional. A person adds them, and the next identical call runs. The agent cannot approve itself:
+**Approvals** reuse the policy's own `approvals` list, unchanged. Each entry approves one code for one exact
+call: `{"code": "EXEC_UNAPPROVED", "subject": "Bash", "digest": "<that exact call>", "reason": "..."}`, with
+`expires` optional. Three places print the line to add, all from the same code:
+
+- **The hook's block message.** The agent sees it.
+- **`bloom-harness audit`.** In a `claude -p` session it is the only one the operator sees. Every approvable block
+  gets an `approve:` line, and every other block says why no approval can lift it. `audit --json` lists them as
+  `approvals` and `not_approvable`.
+- **`bloom-harness approval --tool <name> --command "<text>"`** (or `--input '<tool_input json>'`). It previews a
+  call *before* it is made, with the hook's own classification and decision, against the live session or the
+  workspace policy. It prints the digest, what the hook would decide, and the lines that would let exactly that
+  call through.
+
+A person adds the line, and the next identical call runs. The agent cannot approve itself:
 the policy file is a protected path, and the shell is gated. Each policy change mid-session is recorded in the
 trace. A session bound to a Boundary proof refuses any policy change. After the policy changes, every call is
 blocked with `POLICY_ERROR`, and the message names both digests and what to do: end the session, re-run
 `bloom-boundary packet` on the new policy, and start a new session with the new proof. `run` refuses to start a
 bound session from a proof that names another policy, with the same guidance.
+
+**What the digest covers.** It is the sha256 of the tool name and the whole tool input, except `description`, the
+free text the model rewrites on every retry. So the same intent can be three different calls. In one real job,
+"run the tests" came out as:
+
+| Session | Tool | Command | Digest |
+|---|---|---|---|
+| 1 | `Bash` | `cd "<absolute workspace path>" && git ls-files && cat package.json && npm test 2>&1 \| tail -40` | `d756375a…` |
+| 2 | `PowerShell` | `npm test` | `412addbe…` |
+| 3 | `PowerShell` | `npm test` | `412addbe…` (the approval from session 2 matched) |
+
+- **The shell is part of the call.** `Bash` + `npm test` is `51ef6c0b…`, not `412addbe…`.
+- **A compound command is one call.** A `cd "<absolute path>" &&` prefix also ties the digest to one machine.
+- **Every extra field is part of the call.** A `timeout` or `run_in_background` added to the input changes the
+  digest.
+
+Preview the exact form the agent sends with `bloom-harness approval`. There are no wildcards, by design: an
+approval is a person's decision about one call.
 
 **Budgets** are flags on `run`, not policy fields:
 
@@ -117,6 +152,43 @@ bound session from a proof that names another policy, with the same guidance.
 
 `run` stops the agent's whole process tree when the wall clock runs out. The hook also refuses every call after
 the deadline.
+
+### Decision and outcome
+
+"Allowed" is the harness's decision, not a fact about the call. Claude Code still applies its own permission rules
+after the hook allows a call, and an allowed call can fail or be interrupted. In one real job, the harness allowed
+an approved `PowerShell npm test`. Claude Code then refused it, because only `Bash(npm test:*)` was allowed in its
+own rules.
+
+From 0.3.0 on, a session also records what happened next. `record-outcome` is the hook on `PostToolUse`,
+`PostToolUseFailure` and `PermissionRequest`. Each allowed call ends the session with one of these:
+
+| Outcome | What Claude Code reported |
+|---|---|
+| `executed` | the call ran (`PostToolUse`) |
+| `failed` | it ran and failed (`PostToolUseFailure`) |
+| `interrupted` | it was interrupted (`PostToolUseFailure` with `is_interrupt`) |
+| `host_denied` | Claude Code asked for permission (`PermissionRequest`) and never ran it |
+| `unknown` | no outcome reached the harness (for example, the outcome hooks are not configured) |
+
+- **Matching an event to its call.** A post event matches its call by a digest of Claude Code's `tool_use_id`.
+  `PermissionRequest` carries no such id, so it matches the latest allowed call with the same digest.
+- **What is stored.** No tool output is kept. A failure's error text is stored only as its sha256.
+- **Where the counts appear.** The run summary, `audit`, the packet and the signed proof show "allowed N
+  (executed X, failed Y, interrupted Z, host denied W, unknown V)". `verify` recomputes the counts from the trace,
+  and replay rejects an outcome that answers a blocked or unknown call, one that comes twice, or one whose event
+  and status disagree.
+- **Outcomes never change a decision.** Budgets stay charged when a call is allowed: they are a ceiling on what was
+  authorized.
+- **It fails open.** Unlike `check-action`, `record-outcome` always exits 0: on bad input, with no session, on a
+  held lock, even on a crash. It records evidence after the call and must never affect it.
+
+**Mirror approvals in Claude Code's permissions.** For an approved call to run in a `claude -p` session, Claude
+Code must allow the same tool and form too. The harness approval for `PowerShell npm test` needs
+`--allowedTools "PowerShell(npm test)"` (or the matching settings rule) as well; `Bash(npm test:*)` does not
+cover it. `host_denied` is how a missing mirror shows up in the packet.
+
+Sessions recorded by 0.2.0 have no outcome records. Their traces, proofs and packets verify exactly as before.
 
 ### The watch: what `run` sees from outside the agent
 
@@ -181,7 +253,8 @@ a hook's JSON output, so the hook cannot answer "allow" even by accident.
   not prove;
 - `trace.jsonl`: an exact copy of the trace;
 - `harness-proof.json`: signed with Ed25519 under `BLOOM-HARNESS-PROOF-v1`. It binds the policy digests and any
-  Boundary proof, the budgets, the counts, the watch result, the terminal verdict and the trace head. It also
+  Boundary proof, the budgets, the counts, the outcome counts (sessions from 0.3.0 on), the watch result, the
+  terminal verdict and the trace head. It also
   binds the sha256 of both files. The verdict is one of `PASS`, `BLOCKED`, `HALTED`, `TAMPERED` (the watch saw an
   out-of-band change; any halt is still reported) or `INCOMPLETE` (the session never closed).
 
@@ -437,10 +510,11 @@ npm test            # node --test: unit, invariant, failure-case, end-to-end CLI
 Node 22.18 or newer runs the TypeScript directly; `typescript` and `@types/node` are dev dependencies only. CI
 runs typecheck, tests and both demos on Linux, macOS and Windows, on Node 22.18 and 24.
 
-At version 0.2.0 the suite has 102 tests. With bloom-exchange, bloom-boundary-kit and bloom-gate checked out
+At version 0.3.0 the suite has 111 tests. With bloom-exchange, bloom-boundary-kit and bloom-gate checked out
 beside it, all of them pass on Linux and macOS. On Windows, one test skips: it checks that leftover processes are
 stopped, which needs POSIX process groups. CI has none of the sibling checkouts, so the 5 conformance tests also
-skip there.
+skip there. `test/fixtures/packet-0.2.0/` is a packet made by 0.2.0, and it must keep verifying. `.gitattributes`
+keeps Git from changing its bytes.
 
 Layout:
 
@@ -464,6 +538,8 @@ src/
     decide.ts             the pure decision, budgets and breakers, and the replay every verifier runs
     firewall.ts           credential shapes, machine paths, redaction
     session.ts            the session folder, the hash-chained trace (its start record is the layout) and its lock
+    approvals.ts          the approval lines that the hook, audit and the approval preview print
+    outcomes.ts           what happened to an allowed call after the decision, and the outcome counts
     watch.ts              what run watches from outside the agent: the boundary's configuration and the trace
     packet.ts             the packet, harness-proof.json and the offline verifier
     commands.ts           run, check-action, audit, packet, verify, keygen

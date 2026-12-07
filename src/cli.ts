@@ -12,7 +12,14 @@ Runtime boundary: a policy-bound session around an agent, decided per tool call,
   bloom-harness run [options] -- <agent command> [args...]   start a session, run the agent in it, close it
   bloom-harness check-action [--session <dir>] [--json]      the PreToolUse hook: one call on stdin; exit 0 leaves
                                                               it to the normal permission flow, exit 2 blocks it
-  bloom-harness audit [--session <dir>] [--json]             replay the live trace: chain, decisions, budgets
+  bloom-harness record-outcome [--session <dir>]             the PostToolUse, PostToolUseFailure and
+                                                              PermissionRequest hook: what happened to an allowed
+                                                              call (executed, failed, host denied); always exits 0
+  bloom-harness approval --tool <name> (--command <text> | --input <json>) [--cwd <dir>] [--policy <file>] [--json]
+                                                              preview: the hook's decision for one call, and the
+                                                              approval lines that would let exactly it through
+  bloom-harness audit [--session <dir>] [--json]             replay the live trace: chain, decisions, budgets,
+                                                              and the approval line for every approvable block
   bloom-harness packet --key <pem> [--session <dir>] [--out ./bloom-harness-packet]
                                                               sign the session: RUNTIME_EXECUTION_PACKET.md,
                                                               harness-proof.json and a copy of trace.jsonl
@@ -49,10 +56,12 @@ export type Io = { stdout: (s: string) => void; stderr: (s: string) => void; cwd
 /** Commands of the runtime boundary (src/runtime): everything except the mandate kernel's verify and demo. */
 const isRuntime = (argv: string[]): boolean => {
   const [cmd, first] = argv;
-  return ["run", "check-action", "audit", "packet", "keygen"].includes(cmd ?? "") || (cmd === "verify" && first !== undefined && !first.startsWith("--")) || (cmd === "demo" && first === "runtime");
+  return ["run", "check-action", "record-outcome", "approval", "audit", "packet", "keygen"].includes(cmd ?? "") || (cmd === "verify" && first !== undefined && !first.startsWith("--")) || (cmd === "demo" && first === "runtime");
 };
 
 class UsageError extends Error {}
+
+const KERNEL_OPTIONS = ["--mandate", "--receipts", "--principal", "--harness", "--revocation", "--json", "--out"];
 
 function parse(argv: string[]): { cmd: string; flags: Map<string, string | true> } {
   const [cmd = "", ...rest] = argv;
@@ -63,7 +72,8 @@ function parse(argv: string[]): { cmd: string; flags: Map<string, string | true>
     if (t === "--json") flags.set(t, true);
     else {
       const v = rest[i + 1];
-      if (v === undefined || v.startsWith("--")) throw new UsageError(`${t} needs a value`);
+      // A value may start with "--": a base64url key does, about once in 4,096. Only an option name is not a value.
+      if (v === undefined || v === "--" || KERNEL_OPTIONS.includes(v)) throw new UsageError(`${t} needs a value`);
       flags.set(t, v);
       i++;
     }

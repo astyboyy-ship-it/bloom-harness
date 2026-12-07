@@ -1,0 +1,87 @@
+{
+  "schema": "bloom-harness-proof/1",
+  "tool": {
+    "name": "bloom-harness",
+    "version": "0.2.0"
+  },
+  "issued_at": "2026-12-07T12:36:00.928Z",
+  "session": {
+    "id": "9afb293465cda3f8",
+    "started_at": "2026-12-07T12:35:59.512Z",
+    "closed_at": "2026-12-07T12:36:00.333Z",
+    "close_reason": "exit",
+    "exit_code": 0,
+    "watch": {
+      "files": 8,
+      "changed": [],
+      "trace": "intact"
+    }
+  },
+  "policy": {
+    "path": "bloom.policy.json",
+    "digests": [
+      "e02351378ec3b49623044fb9fba57711701b734a37c13c1ad79eb4d4d7cba3eb"
+    ],
+    "boundary": null
+  },
+  "budgets": {
+    "max_calls": 200,
+    "max_wall_ms": 1800000,
+    "max_cost": 500,
+    "max_repeats": 5,
+    "loop_window": 20,
+    "max_consecutive_blocks": 5,
+    "weights": {
+      "read": 1,
+      "untrusted_input": 1,
+      "write": 2,
+      "egress": 3,
+      "exec": 5,
+      "secrets": 5,
+      "spend": 10
+    }
+  },
+  "verdict": {
+    "result": "BLOCKED",
+    "halt": null
+  },
+  "usage": {
+    "calls": 2,
+    "cost": 6,
+    "wall_ms": 821
+  },
+  "counts": {
+    "actions": 3,
+    "allowed": 2,
+    "blocked": 1,
+    "approved": 1,
+    "by_code": {
+      "EXEC_UNAPPROVED": 1,
+      "SECRET_ACCESS": 1,
+      "EGRESS_UNDECLARED": 1,
+      "TOXIC_CHAIN": 1
+    }
+  },
+  "trace": {
+    "file": "trace.jsonl",
+    "records": 5,
+    "head": "8697c4f8de4fc73eda3120f3cb57b80a4aa99589fcb88adf5fa6237ee4133bc9"
+  },
+  "signer": {
+    "kind": "key-file",
+    "label": "Ed25519 key file (--key)",
+    "public_key": "x7gpyKI-bZzifYm2wswuDmyOrou7v9BBUjLyJgdApYU"
+  },
+  "artifacts": [
+    {
+      "path": "RUNTIME_EXECUTION_PACKET.md",
+      "sha256": "4535d5b3464ee312ec8e02925a91f96ad92b43630cb407d1835e1931e50d2f04"
+    },
+    {
+      "path": "trace.jsonl",
+      "sha256": "f5db23d08c6b3042bc4a1267b6ea3c393460d96efd9178367c32f20f4aaac961"
+    }
+  ],
+  "digest": "beff4d116598a940a665c19011510c64555f2a7e489bea47d08653516b35c85c",
+  "signature": "8QAedmfUeSLzyDT1-D52HqlqYzi6mSqL6n0993urHf6IVgSQTndPIwUfLp_old07qZiwGlN_DPTNdLDl2ir9Bg"
+}

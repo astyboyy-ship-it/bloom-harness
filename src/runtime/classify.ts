@@ -183,6 +183,15 @@ function strings(v: unknown, out: string[] = []): string[] {
   return out;
 }
 
+/**
+ * What an approval names: the tool and its whole input, but for `description` (free text the model rewrites on
+ * every retry). Another shell, flag or field gives another digest; that is what keeps an approval to one call.
+ */
+export function inputDigest(tool: string, input: Record<string, unknown>): string {
+  const { description: _d, ...rest } = input;
+  return hashOf({ tool, input: rest });
+}
+
 const uniq = <T>(xs: T[]): T[] => [...new Set(xs)].sort() as T[];
 
 export function classify(payload: Payload, ctx: ClassifyContext): RuntimeAction {
@@ -257,6 +266,5 @@ export function classify(payload: Payload, ctx: ClassifyContext): RuntimeAction 
 
   const credential = strings(input).some(looksLikeToken);
   if (credential) facts.push("credential_in_input");
-  const { description: _d, ...rest } = input;
-  return { tool, subject, caps: uniq(caps), target, hosts: uniq(hosts), facts: uniq(facts), digest: credential ? null : hashOf({ tool, input: rest }) };
+  return { tool, subject, caps: uniq(caps), target, hosts: uniq(hosts), facts: uniq(facts), digest: credential ? null : inputDigest(tool, input) };
 }
