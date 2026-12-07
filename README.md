@@ -30,11 +30,9 @@ refuses the other two tools' files.
 
 | Tool | When | What it checks | What it signs |
 |---|---|---|---|
-| [bloom-boundary](https://github.com/astyboyy-ship-it/bloom-boundary-kit/tree/feat/posture-gate) | before the session | the workspace's agent tool configuration: what can run code, reach the network or read secrets, and how it is gated | `boundary-proof.json` |
+| [bloom-boundary](https://github.com/astyboyy-ship-it/bloom-boundary-kit) | before the session | the workspace's agent tool configuration: what can run code, reach the network or read secrets, and how it is gated | `boundary-proof.json` |
 | **bloom-harness** (this) | during the session | each tool call, against the same `bloom.policy.json`, the session's taint and its budgets | `harness-proof.json` |
-| [bloom-gate](https://github.com/astyboyy-ship-it/bloom-gate/tree/feat/attest) | after the change | that the tests really pass, on a clean tree | a gate attestation |
-
-The posture check and the attestation are on those repositories' `feat/posture-gate` and `feat/attest` branches.
+| [bloom-gate](https://github.com/astyboyy-ship-it/bloom-gate) | after the change | that the tests really pass, on a clean tree | a gate attestation |
 
 ### Wiring it into Claude Code
 
