@@ -74,13 +74,28 @@ export function realish(abs: string): string {
 const fold = (s: string) => (process.platform === "win32" || process.platform === "darwin" ? s.toLowerCase() : s);
 
 type PathFacts = { label: string; inside: boolean; protectedPath: boolean; secret: boolean };
+/**
+ * Where a path really points decides inside, protected and secret, so a link cannot escape or disguise a file;
+ * the path as the agent gave it counts too, so naming a protected or secret file is enough. An outside path is
+ * shown as given, redacted: a resolved form can be one the leak firewall does not recognize (on macOS, /home
+ * resolves under /System/Volumes/Data), and a path the firewall does not pass is never written.
+ */
 function pathFacts(p: string, cwd: string, ctx: ClassifyContext, rootReal: string): PathFacts {
-  const real = realish(resolve(cwd, p));
+  const given = resolve(cwd, p);
+  const real = realish(given);
+  const within = (rel: string) => rel === "" || (rel.split(sep)[0] !== ".." && !isAbsolute(rel));
+  const prot = (rel: string) => {
+    const r = fold(rel.split(sep).join("/"));
+    return within(rel) && ctx.protectedPaths.some((q) => r === fold(q.replace(/\/$/, "")) || r.startsWith(fold(q.endsWith("/") ? q : `${q}/`)));
+  };
   const rel = relative(rootReal, real);
-  const inside = rel === "" || (rel.split(sep)[0] !== ".." && !isAbsolute(rel));
-  const relPosix = rel.split(sep).join("/");
-  const protectedPath = inside && ctx.protectedPaths.some((q) => fold(relPosix) === fold(q.replace(/\/$/, "")) || fold(relPosix).startsWith(fold(q.endsWith("/") ? q : `${q}/`)));
-  return { label: inside ? relPosix || "." : ctx.redact(real).split(sep).join("/"), inside, protectedPath, secret: isSecretPath(real) };
+  const inside = within(rel);
+  return {
+    label: inside ? rel.split(sep).join("/") || "." : ctx.redact(given).split(sep).join("/"),
+    inside,
+    protectedPath: prot(rel) || prot(relative(ctx.root, given)),
+    secret: isSecretPath(real) || isSecretPath(given),
+  };
 }
 
 // With any arguments, these send data off the machine; package managers reach their registry.

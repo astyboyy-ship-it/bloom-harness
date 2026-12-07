@@ -28,14 +28,27 @@ test("a path outside the workspace is flagged and shown redacted, never as the m
   assert.equal(r.target, "<HOME>/notes.txt");
 });
 
-test("a link inside the workspace that points outside it counts as outside", () => {
+test("links: one pointing outside counts as outside; one disguising a secret folder is secret; a protected name is protected wherever it points", () => {
   const outside = realpathSync.native(mkdtempSync(join(tmpdir(), "harness-out-")));
+  mkdirSync(join(outside, ".ssh"));
+  mkdirSync(join(outside, "settings"));
+  const link = (target: string, name: string) => symlinkSync(target, join(root, name), process.platform === "win32" ? "junction" : "dir");
   try {
-    symlinkSync(outside, join(root, "escape"), process.platform === "win32" ? "junction" : "dir");
+    link(outside, "escape");
+    link(join(outside, ".ssh"), "keys");
+    link(join(outside, "settings"), ".claude");
   } catch {
     return; // links are not available here
   }
-  assert.ok(c("Write", { file_path: join(root, "escape", "x.txt"), content: "x" }).facts.includes("outside_workspace"));
+  const esc = c("Write", { file_path: join(root, "escape", "x.txt"), content: "x" });
+  assert.deepEqual([esc.facts, esc.target], [["outside_workspace"], "<REPO_ROOT>/escape/x.txt"], "shown as the agent named it");
+  assert.ok(c("Read", { file_path: join(root, "keys", "config") }).caps.includes("secrets"));
+  assert.ok(c("Write", { file_path: join(root, ".claude", "settings.json"), content: "{}" }).facts.includes("protected_path"));
+});
+
+test("an outside path is shown as given, so a resolved form the firewall would not recognize never reaches a record", () => {
+  const other = process.platform === "win32" ? "C:\\Users\\someone-else\\notes.txt" : "/home/someone-else/notes.txt";
+  assert.equal(c("Write", { file_path: other, content: "x" }).target, other.replaceAll("\\", "/"));
 });
 
 test("credential files are secret; templates are not", () => {
