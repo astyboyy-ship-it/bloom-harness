@@ -12,6 +12,8 @@ export const DOMAIN = {
   revocation: "BLOOM-HARNESS-REVOCATION-v1",
   authorization: "BLOOM-HARNESS-AUTHORIZATION-v1",
   outcome: "BLOOM-HARNESS-OUTCOME-v1",
+  /** A signed runtime session: harness-proof.json. Distinct from Boundary's and Gate's proof domains. */
+  proof: "BLOOM-HARNESS-PROOF-v1",
 } as const;
 export type Domain = (typeof DOMAIN)[keyof typeof DOMAIN];
 
@@ -46,6 +48,24 @@ export const generateSigner = (): Signer => fromPrivate(generateKeyPairSync("ed2
 export function signerFromSeed(seedHex: string): Signer {
   if (!/^[0-9a-f]{64}$/i.test(seedHex)) throw new Error("signerFromSeed: the seed must be 64 hex characters");
   return fromPrivate(createPrivateKey({ key: Buffer.concat([PKCS8_ED25519, Buffer.from(seedHex, "hex")]), format: "der", type: "pkcs8" }));
+}
+
+/** A signer from a PKCS#8 PEM file, as `bloom-harness keygen` and `bloom-boundary keygen` write it. */
+export function signerFromPem(pem: string): Signer {
+  let key: KeyObject;
+  try {
+    key = createPrivateKey(pem);
+  } catch {
+    throw new Error("the key file is not a PEM private key");
+  }
+  if (key.asymmetricKeyType !== "ed25519") throw new Error(`the key file holds a ${String(key.asymmetricKeyType)} key; an Ed25519 key is needed (bloom-harness keygen makes one)`);
+  return fromPrivate(key);
+}
+
+/** A new Ed25519 key as PKCS#8 PEM, and its public key. */
+export function newKeyPem(): { pem: string; publicKey: string } {
+  const { privateKey } = generateKeyPairSync("ed25519");
+  return { pem: privateKey.export({ format: "pem", type: "pkcs8" }).toString(), publicKey: fromPrivate(privateKey).publicKey };
 }
 
 export function verifySignature(publicKey: unknown, domain: string, hash: string, signature: unknown): boolean {

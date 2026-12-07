@@ -8,7 +8,30 @@ import { verifyRun } from "./verify.ts";
 
 export const USAGE = `bloom-harness: a gate at the tool-call boundary of agent and workflow runs.
 
-Usage:
+Runtime boundary: a policy-bound session around an agent, decided per tool call, signed at the end.
+  bloom-harness run [options] -- <agent command> [args...]   start a session, run the agent in it, close it
+  bloom-harness check-action [--session <dir>] [--json]      the PreToolUse hook: one call on stdin; exit 0 leaves
+                                                              it to the normal permission flow, exit 2 blocks it
+  bloom-harness audit [--session <dir>] [--json]             replay the live trace: chain, decisions, budgets
+  bloom-harness packet --key <pem> [--session <dir>] [--out ./bloom-harness-packet]
+                                                              sign the session: RUNTIME_EXECUTION_PACKET.md,
+                                                              harness-proof.json and a copy of trace.jsonl
+  bloom-harness verify <harness-proof.json> --trust <key>    offline: signature, pinned key, files, chain, verdict
+  bloom-harness keygen --out <file.pem>                      an Ed25519 key (bloom-boundary keygen keys work too)
+  bloom-harness demo runtime [--out ./harness-runtime-demo]  a scripted agent under the boundary, signed, checked
+
+Options for run:
+  --policy <file>            bloom-boundary-policy/1 (default ./bloom.policy.json). No policy, no session.
+  --boundary-proof <file>    bind to a signed bloom-boundary proof: it must name this exact policy and record PASS
+  --boundary-trust <key>     the Ed25519 public key that proof must be signed by
+  --session <dir>            inside the workspace (default ./.bloom-harness/session); must be new or empty
+  --max-calls <n> (200)   --max-cost <units> (500)   --max-wall <90s|30m|2h> (30m)
+  --max-repeats <n> (5)   --max-blocks <n> (5): blocked calls in a row that open the circuit
+
+Exit codes: 0 pass, allowed or verified; 1 blocked, halted or not verified; 2 usage, policy or session error,
+and every check-action block (2 is the code that blocks a Claude Code hook); 4 the leak firewall stopped a write.
+
+Mandate kernel: a principal-signed mandate, clamps on every call, signed receipts.
   bloom-harness verify --mandate <file.json> --receipts <file.jsonl> --principal <public key>
                        [--harness <public key>] [--revocation <notice.json>] [--json]
   bloom-harness demo [--out <folder>]
@@ -21,7 +44,13 @@ demo    Runs a scripted refund agent under a mandate (public test keys), verifie
         (default ./harness-demo).
 `;
 
-export type Io = { stdout: (s: string) => void; stderr: (s: string) => void; cwd: string };
+export type Io = { stdout: (s: string) => void; stderr: (s: string) => void; cwd: string; env?: NodeJS.ProcessEnv; stdin?: () => string };
+
+/** Commands of the runtime boundary (src/runtime): everything except the mandate kernel's verify and demo. */
+const isRuntime = (argv: string[]): boolean => {
+  const [cmd, first] = argv;
+  return ["run", "check-action", "audit", "packet", "keygen"].includes(cmd ?? "") || (cmd === "verify" && first !== undefined && !first.startsWith("--")) || (cmd === "demo" && first === "runtime");
+};
 
 class UsageError extends Error {}
 
@@ -57,6 +86,10 @@ function readJson(file: string, what: string): unknown {
 }
 
 export async function main(argv: string[], io: Io): Promise<number> {
+  if (isRuntime(argv)) {
+    const { runtimeMain } = await import("./runtime/commands.ts");
+    return runtimeMain(argv, { ...io, env: io.env ?? process.env, stdin: io.stdin ?? (() => readFileSync(0, "utf8")) });
+  }
   try {
     const { cmd, flags } = parse(argv);
     const allow = (ok: string[]) => {
