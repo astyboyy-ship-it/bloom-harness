@@ -170,7 +170,8 @@ async function run(p: Parsed, io: RuntimeIo): Promise<number> {
   io.stderr(`bloom-harness: session ${start.session_id} started under ${policyRel}${boundary ? " (bound to the Boundary proof)" : ""}; the agent's hooks find it through ${SESSION_ENV}\n`);
 
   const [command, ...args] = p.rest as [string, ...string[]];
-  let reason: "exit" | "wall_clock" | "signal" | "spawn_error" = "exit";
+  // Set from the child's callbacks, so declared through a cast: flow analysis would pin it to "exit".
+  let reason = "exit" as "exit" | "wall_clock" | "signal" | "spawn_error";
   let exitCode: number | null = null;
   let child: ChildProcess | null = null;
   const kill = () => {
@@ -208,7 +209,7 @@ async function run(p: Parsed, io: RuntimeIo): Promise<number> {
       clearTimeout(timer);
       process.removeListener("SIGINT", onSignal);
       process.removeListener("SIGTERM", onSignal);
-      exitCode = code;
+      exitCode = reason === "spawn_error" ? null : code; // an agent that never started has no exit code
       done();
     });
   });
@@ -222,6 +223,8 @@ async function run(p: Parsed, io: RuntimeIo): Promise<number> {
     appendRecord(dir, chain(records.at(-1) as TraceRecord, { kind: "close" as const, at, reason, exit_code: exitCode, ...s }) as TraceRecord, machine);
     return s;
   });
+  if (reason === "spawn_error")
+    io.stderr(`bloom-harness: the agent command could not be started. Check that it is on PATH${process.platform === "win32" ? "; on Windows a CLI installed by npm is a .cmd file, so run it through cmd: -- cmd /c <command> [args...]" : ""}\n`);
   const v = sum.verdict;
   const text2 = [
     `bloom-harness run: session ${start.session_id} closed (${reason}${exitCode !== null ? `, agent exit ${exitCode}` : ""}): ${v.result}${v.halt ? ` (${v.halt})` : ""}`,

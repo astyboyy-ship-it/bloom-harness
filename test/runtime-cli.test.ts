@@ -145,6 +145,8 @@ test("run refuses to start without a valid policy, in a used session folder, or 
   assert.equal(cli(["run"], ws).status, 2);
   assert.equal(cli(["run", ...agent], ws).status, 0);
   assert.match(cli(["run", ...agent], ws).stderr, /a session already exists/);
+  const nope = cli(["run", "--session", ".bloom-harness/s2", "--", "no-such-agent-program-0"], ws);
+  assert.deepEqual([nope.status, /closed \(spawn_error\): PASS/.test(nope.stdout), /could not be started/.test(nope.stderr)], [1, true, true], "a session closes even when the agent never starts");
 });
 
 test("run: the wall clock ends the agent, and the session closes HALTED (BUDGET_WALL)", () => {

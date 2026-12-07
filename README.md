@@ -57,6 +57,8 @@ The posture check and the attestation are on those repositories' `feat/posture-g
    bloom-harness packet --key signing.pem
    bloom-harness verify bloom-harness-packet/harness-proof.json --trust <public key>
    ```
+   `run` starts the agent without a shell. On Windows, a CLI installed by npm is a `.cmd` file: run it as
+   `-- cmd /c claude -p "..."`.
 
 Three properties of the hook:
 
