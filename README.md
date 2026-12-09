@@ -2,6 +2,15 @@
 
 [![test](https://github.com/astyboyy-ship-it/bloom-harness/actions/workflows/test.yml/badge.svg)](https://github.com/astyboyy-ship-it/bloom-harness/actions/workflows/test.yml)
 
+**Bloom** · [Gate](https://github.com/astyboyy-ship-it/bloom-gate) · [Boundary](https://github.com/astyboyy-ship-it/bloom-boundary) · [Harness](https://github.com/astyboyy-ship-it/bloom-harness) · [Exchange](https://github.com/astyboyy-ship-it/bloom-exchange) · [Scout Match](https://github.com/astyboyy-ship-it/bloom-scout-match) · [Run the chain](https://github.com/astyboyy-ship-it/bloom-scout/blob/main/TESTING.md#the-black-box-chain-without-npm-install) · [Where it broke?](https://github.com/astyboyy-ship-it/bloom-harness/issues/new?title=Where%20it%20broke%3A%20&body=Command%3A%0A%0ALast%20lines%20of%20output%3A%0A%0AOS%20and%20Node%20version%3A%0A)
+
+**Run it in about 15 seconds, no npm install** (Node 22.18+, git):
+
+```sh
+git clone --depth 1 https://github.com/astyboyy-ship-it/bloom-harness && cd bloom-harness
+node bin/bloom-harness.mjs demo runtime --out harness-runtime-demo   # ends: Every boundary held, and every altered copy was refused.
+```
+
 A gate at the tool-call boundary of agent and workflow runs. It has two layers:
 
 - **The runtime boundary** wraps a coding agent's session. Before each tool call, `check-action` decides it against
