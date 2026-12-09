@@ -1,5 +1,5 @@
 # Typechecks, runs the tests and the demo on every OS, on the oldest Node the README names (22.18) and on 24.
-# The conformance tests against sibling repositories (bloom-exchange, bloom-boundary-kit, bloom-gate) skip here:
+# The conformance tests against sibling repositories (bloom-exchange, bloom-boundary, bloom-gate) skip here:
 # those checkouts are not in CI.
 name: test
 on: [push, pull_request]

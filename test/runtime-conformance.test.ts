@@ -16,9 +16,9 @@ import { cli, policyOf, workspace } from "./runtime-helpers.ts";
  * next to this one (as in local development); in CI they skip, like the bloom-exchange conformance test.
  */
 const HERE = dirname(fileURLToPath(import.meta.url));
-const KIT = join(HERE, "..", "..", "bloom-boundary-kit", "src", "posture");
+const KIT = join(["bloom-boundary", "bloom-boundary-kit"].map((n) => join(HERE, "..", "..", n)).find((d) => existsSync(d)) ?? join(HERE, "..", "..", "bloom-boundary"), "src", "posture");
 const GATE = join(HERE, "..", "..", "bloom-gate", "src", "attest.js");
-const skipKit = existsSync(join(KIT, "policy.ts")) ? false : "bloom-boundary-kit is not checked out beside this repo";
+const skipKit = existsSync(join(KIT, "policy.ts")) ? false : "bloom-boundary is not checked out beside this repo";
 const skipGate = existsSync(GATE) ? false : "bloom-gate is not checked out beside this repo";
 const kit = async <T>(file: string): Promise<T> => (await import(pathToFileURL(join(KIT, file)).href)) as T;
 const outcome = (f: () => unknown) => {
@@ -41,7 +41,7 @@ const POLICIES: unknown[] = [
   null,
 ];
 
-test("conformance with bloom-boundary-kit: the same policy parser, JSONC reader and policy digest", { skip: skipKit }, async () => {
+test("conformance with bloom-boundary: the same policy parser, JSONC reader and policy digest", { skip: skipKit }, async () => {
   const k = await kit<{ parsePolicy: (v: unknown) => unknown }>("policy.ts");
   const p = await kit<{ sha256Hex: (s: string) => string; canonicalize: (v: unknown) => string }>("proof.ts");
   const d = await kit<{ parseJsonc: (s: string) => unknown }>("discover.ts");
@@ -50,7 +50,7 @@ test("conformance with bloom-boundary-kit: the same policy parser, JSONC reader 
   for (const t of ['{"a": 1, // c\n "b": [1, 2,],}', '/* x */ {"s": "// not a comment", "t": "a,]"}', '\uFEFF{"x": "\\"//"}']) assert.deepEqual(parseJsonc(t), d.parseJsonc(t), t);
 });
 
-test("conformance with bloom-boundary-kit: the same credential shapes, firewall hits, .env rule and host trust", { skip: skipKit }, async () => {
+test("conformance with bloom-boundary: the same credential shapes, firewall hits, .env rule and host trust", { skip: skipKit }, async () => {
   const s = await kit<{ TOKEN_PATTERNS: { name: string; re: RegExp }[] }>("secrets.ts");
   const f = await kit<{ scan: (a: { path: string; content: string }[], i: { canaries: string[]; paths: string[] }) => unknown[] }>("firewall.ts");
   const dsc = await kit<{ isEnvFile: (p: string) => boolean }>("discover.ts");
@@ -75,7 +75,7 @@ test("conformance with bloom-boundary-kit: the same credential shapes, firewall 
   for (const h of ["localhost", "127.0.0.1", "::1", "[::1]", "10.0.0.1"]) assert.equal(isLoopback(h), cap.isLoopback(h), h);
 });
 
-test("conformance with bloom-boundary-kit: its keys sign for the harness; its proofs bind a session; its verifier refuses a harness proof", { skip: skipKit }, async () => {
+test("conformance with bloom-boundary: its keys sign for the harness; its proofs bind a session; its verifier refuses a harness proof", { skip: skipKit }, async () => {
   type KeyPem = { pem: string; publicKey: string };
   const p = await kit<{ newKeyPem: () => KeyPem; signerFromPem: (pem: string) => { publicKey: string; sign: (d: string) => string }; proofDigest: (d: Record<string, unknown>) => string }>("proof.ts");
   const v = await kit<{ verifyProof: (doc: unknown, trust: string[], read: (n: string) => Buffer | null) => { ok: boolean; problems: string[] } }>("verify.ts");

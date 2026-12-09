@@ -5,7 +5,7 @@ import { isPublicKey, verifySignature } from "../keys.ts";
  * The runtime boundary reads the same `bloom.policy.json` that `bloom-boundary check` reads (schema
  * bloom-boundary-policy/1) and adds no field to it: what the posture check declares (trusted hosts, declared
  * servers, denied capabilities, approvals) is what the runtime enforces. The parser and the policy digest follow
- * bloom-boundary-kit's src/posture/policy.ts; test/runtime-conformance.test.ts compares the two when that
+ * bloom-boundary's src/posture/policy.ts; test/runtime-conformance.test.ts compares the two when that
  * repository is checked out beside this one. Budgets are not policy fields: they are flags on `bloom-harness run`.
  */
 export const POLICY_SCHEMA = "bloom-boundary-policy/1";

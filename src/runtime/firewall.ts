@@ -3,7 +3,7 @@
  * packet, the proof, console and hook messages) is scanned in full before it is written: one hit and nothing is
  * written. A hit is named by artifact, line and kind, never by the matched text.
  *
- * The credential shapes and the machine-path rules are bloom-boundary-kit's (src/posture/secrets.ts and
+ * The credential shapes and the machine-path rules are bloom-boundary's (src/posture/secrets.ts and
  * firewall.ts); test/runtime-conformance.test.ts runs both on the same corpus when that repository is checked out
  * beside this one.
  */

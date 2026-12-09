@@ -2,7 +2,7 @@
 
 Where it fits in Bloom: bloom-harness is the runtime guardrail. While a coding agent works, a PreToolUse hook
 decides each tool call against `bloom.policy.json` before the call runs. At the end, the session is signed into a
-packet that anyone can verify offline. It sits between bloom-boundary-kit's posture check, before the session, and
+packet that anyone can verify offline. It sits between bloom-boundary's posture check, before the session, and
 bloom-gate's proof that the tests really pass, after the change.
 
 You need Node 22.18 or newer and git. Part 2 also needs Claude Code. There is nothing to install.
