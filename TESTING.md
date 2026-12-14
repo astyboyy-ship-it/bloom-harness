@@ -7,7 +7,7 @@ bloom-gate's proof that the tests really pass, after the change.
 
 You need Node 22.18 or newer and git. Part 2 also needs Claude Code. There is nothing to install.
 
-## 1. The demos (no model, no network, under 20 seconds each)
+## 1. The demos (no model, no network)
 
 ```sh
 git clone --depth 1 https://github.com/astyboyy-ship-it/bloom-harness.git
@@ -30,7 +30,7 @@ What to expect:
   - The receipts verify offline, and three tampered copies are caught.
 - **Exit codes:** both exit `0`.
 
-## 2. A real Claude Code session (about 10 minutes)
+## 2. A real Claude Code session
 
 Use a **throwaway repository with a failing test**: step 3 overwrites its `.claude/settings.json`. The commands are
 for a POSIX shell. On Windows, use Git Bash.
