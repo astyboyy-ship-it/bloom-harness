@@ -380,6 +380,29 @@ is always refused. The authorization receipt keeps the claims the decision read,
 without `requires_claims` are unchanged and record no claims. Requirements are checked by the kernel's
 `meetsRequirements`; a claim's own freshness is judged at the call's time, not at verification time.
 
+### Signed checkpoints a third party can countersign
+
+`bloom-harness checkpoint --key owner.pem --out cp.json` signs the session trace's current head, mid-run or
+after: the session id, the number of records, the hash of the last one (which chains back to every record before
+it), whether the session had closed, and the time, under `BLOOM-HARNESS-CHECKPOINT-v1`. It is a few hundred bytes.
+A trace that does not replay cleanly is never checkpointed.
+
+A third party countersigns it with its own key: `bloom-harness countersign cp.json --issuer <owner key> --key
+witness.pem --out cp-w.json`. The witness checks the checkpoint and the expected issuer first, and signs the
+checkpoint's digest with its own key and time (`BLOOM-HARNESS-CHECKPOINT-WITNESS-v1`), so a countersignature cannot be
+moved to another checkpoint. Anyone verifies offline:
+
+```bash
+bloom-harness verify-checkpoint cp-w.json --trust <owner key> --witness <witness key> --min-witnesses 1 --trace trace.jsonl
+```
+
+With `--trace`, it also checks that the trace handed over later still extends the checkpoint: same session, at least
+as many records, and the same hash at the checkpointed position. Rewriting, dropping or reordering any checkpointed
+record, even with the whole chain recomputed, fails that check. Limits: a checkpoint says nothing about records
+written after it; a witness attests that it saw the checkpoint at its time, not that it read the trace; nothing here
+publishes checkpoints or talks to a witness (the exchange is files); witness signatures are Ed25519 only. Built and
+tested against fixture sessions, **not verified with a live third-party witness service**.
+
 ### MCP gateway mode
 
 For hosts without a pre-tool hook, the MCP client starts the gateway instead of the server:

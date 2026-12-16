@@ -16,6 +16,7 @@ import { bindBoundaryProof, DRIFT_HINT, PolicyError, policyDigest, policyFromTex
 import { parseJsonl } from "../sinks.ts";
 import type { CompanyNotice } from "../revocation.ts";
 import { bindLeaseProblems, type Lease } from "./lease.ts";
+import { CheckpointError, countersign, extendsCheckpoint, makeCheckpoint, verifyCheckpoint, type Checkpoint } from "./checkpoint.ts";
 import { appendRecord, chain, lineOf, readLayout, readTrace, SESSION_ENV, SessionError, TOOL, TRACE, withLock } from "./session.ts";
 import { changedPaths, snapshot, TraceWitness, WATCHED } from "./watch.ts";
 
@@ -105,6 +106,9 @@ export async function runtimeMain(argv: string[], io: RuntimeIo): Promise<number
     if (cmd === "packet") return packet(parseArgs(rest, ["--key", "--pq-key", "--session", "--out"], ["--json"]), io);
     if (cmd === "verify") return verify(parseArgs(rest, ["--trust", "--trust-pq"], ["--json"]), io);
     if (cmd === "keygen") return keygen(parseArgs(rest, ["--out", "--pq"]), io);
+    if (cmd === "checkpoint") return checkpointCmd(parseArgs(rest, ["--key", "--session", "--out"]), io);
+    if (cmd === "countersign") return countersignCmd(parseArgs(rest, ["--key", "--issuer", "--out"]), io);
+    if (cmd === "verify-checkpoint") return verifyCheckpointCmd(parseArgs(rest, ["--trust", "--witness", "--min-witnesses", "--trace"], ["--json"]), io);
     if (cmd === "gateway") {
       const p = parseArgs(rest, ["--server", "--session"]);
       const server = one(p, "--server");
@@ -731,6 +735,103 @@ function verify(p: Parsed, io: RuntimeIo): number {
   clean([homeOf(io)], [{ path: "(console output)", content: text }]);
   io.stdout(text);
   return r.ok ? 0 : 1;
+}
+
+function signerFile(io: RuntimeIo, file: string | undefined, cmd: string) {
+  if (!file) throw new UsageError(`${cmd} needs --key <file.pem> (bloom-harness keygen --out <file.pem> makes one)`);
+  let pem: string;
+  try {
+    pem = readFileSync(resolve(io.cwd, file), "utf8");
+  } catch {
+    throw new UsageError("--key cannot be read");
+  }
+  try {
+    return signerFromPem(pem);
+  } catch (e) {
+    throw new UsageError(`--key: ${(e as Error).message}`);
+  }
+}
+
+/** Writes a new JSON file; never overwrites one. */
+function writeNew(io: RuntimeIo, file: string, value: unknown): string {
+  const out = resolve(io.cwd, file);
+  try {
+    writeFileSync(out, `${JSON.stringify(value, null, 2)}\n`, { flag: "wx" });
+  } catch (e) {
+    throw new UsageError((e as NodeJS.ErrnoException).code === "EEXIST" ? `${file} already exists; nothing was overwritten` : `${file} could not be written`);
+  }
+  return out;
+}
+
+/** Signs the session trace's current head (it may still be running) as a small checkpoint a third party can countersign. */
+function checkpointCmd(p: Parsed, io: RuntimeIo): number {
+  const signer = signerFile(io, one(p, "--key"), "checkpoint");
+  const c = sessionFrom(p, io);
+  // Under the session lock, so a hook writing at the same moment never leaves a half-read head.
+  const { records } = withLock(c.dir, () => readTrace(c.dir));
+  let cp;
+  try {
+    cp = makeCheckpoint(records, signer, now());
+  } catch (e) {
+    if (!(e instanceof CheckpointError)) throw e;
+    io.stderr(`bloom-harness: ${e.message}\n`);
+    return 1;
+  }
+  const text = `${JSON.stringify(cp, null, 2)}\n`;
+  clean(c.machine, [{ path: "checkpoint", content: text }]);
+  const outFile = one(p, "--out");
+  if (!outFile) io.stdout(text);
+  else {
+    writeNew(io, outFile, cp);
+    io.stdout(`bloom-harness checkpoint: ${cp.size} records, head ${cp.head.slice(0, 16)}..., signed by ${cp.issuer}\nWrote ${outFile}. A third party countersigns it with: bloom-harness countersign ${outFile} --issuer ${cp.issuer} --key <their.pem> --out <file>\n`);
+  }
+  return 0;
+}
+
+function countersignCmd(p: Parsed, io: RuntimeIo): number {
+  if (p.pos.length !== 1) throw new UsageError("countersign needs the checkpoint file: bloom-harness countersign <checkpoint.json> --issuer <key> --key <file.pem> --out <file>");
+  const [issuer] = keys(p, "--issuer");
+  if (!issuer) throw new UsageError("countersign needs --issuer <key>: the key you expect to have signed the checkpoint");
+  const witness = signerFile(io, one(p, "--key"), "countersign");
+  const outFile = one(p, "--out");
+  if (!outFile) throw new UsageError("countersign needs --out <file>");
+  const doc = readJson(resolve(io.cwd, p.pos[0] as string), "the checkpoint");
+  let signed;
+  try {
+    signed = countersign(doc, witness, now(), issuer);
+  } catch (e) {
+    if (!(e instanceof CheckpointError)) throw e;
+    io.stderr(`bloom-harness: ${e.message}\n`);
+    return 1;
+  }
+  writeNew(io, outFile, signed);
+  io.stdout(`bloom-harness countersign: countersigned as ${witness.publicKey}; wrote ${outFile}\n`);
+  return 0;
+}
+
+function verifyCheckpointCmd(p: Parsed, io: RuntimeIo): number {
+  if (p.pos.length !== 1) throw new UsageError("verify-checkpoint needs the checkpoint file: bloom-harness verify-checkpoint <checkpoint.json> --trust <issuer> [--witness <key>] [--min-witnesses N] [--trace trace.jsonl]");
+  const issuer = keys(p, "--trust");
+  if (!issuer.length) throw new UsageError("verify-checkpoint needs --trust <issuer key>");
+  const min = one(p, "--min-witnesses");
+  if (min !== undefined && !/^\d+$/.test(min)) throw new UsageError("--min-witnesses takes a whole number");
+  const doc = readJson(resolve(io.cwd, p.pos[0] as string), "the checkpoint");
+  const r = verifyCheckpoint(doc, { issuer, witnesses: keys(p, "--witness"), minWitnesses: min === undefined ? 0 : Number(min) });
+  const traceFile = one(p, "--trace");
+  if (r.valid && traceFile) {
+    let text: string;
+    try {
+      text = readFileSync(resolve(io.cwd, traceFile), "utf8");
+    } catch {
+      throw new UsageError("--trace cannot be read");
+    }
+    const { values, problems } = parseJsonl(text);
+    r.problems.push(...(problems.length ? [`trace: not JSON Lines (${problems[0]})`] : extendsCheckpoint(doc as Checkpoint, values)));
+    r.valid = r.problems.length === 0;
+  }
+  if (p.bools.has("--json")) io.stdout(`${JSON.stringify(r, null, 2)}\n`);
+  else io.stdout(r.valid ? `bloom-harness verify-checkpoint: VALID; ${r.trustedWitnesses.length} trusted countersignature(s)${traceFile ? "; the trace extends it" : ""}\n` : `bloom-harness verify-checkpoint: INVALID\n${r.problems.map((x) => `  - ${x}`).join("\n")}\n`);
+  return r.valid ? 0 : 1;
 }
 
 function keygen(p: Parsed, io: RuntimeIo): number {

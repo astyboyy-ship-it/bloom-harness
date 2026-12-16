@@ -22,3 +22,4 @@ export { bindLeaseProblems, LEASE_CODES, leaseCode, leaseProblems, type Lease } 
 export { CONDUCT_CHECKER, CONDUCT_PREDICATE, proofToClaim } from "./claim.ts";
 export { sealProof } from "./runtime/packet.ts";
 export { BLOCKED_ERROR, Gateway, type GatewayOptions } from "./runtime/gateway.ts";
+export { CHECKPOINT_SCHEMA, CheckpointError, countersign, extendsCheckpoint, makeCheckpoint, verifyCheckpoint, type Checkpoint, type CheckpointResult, type CheckpointTrust, type Witness } from "./runtime/checkpoint.ts";

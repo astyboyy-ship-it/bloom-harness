@@ -15,6 +15,9 @@ export const DOMAIN = {
   outcome: "BLOOM-HARNESS-OUTCOME-v1",
   /** A signed runtime session: harness-proof.json. Distinct from Boundary's and Gate's proof domains. */
   proof: "BLOOM-HARNESS-PROOF-v1",
+  /** A signed log head (runtime/checkpoint.ts), and a third party's countersignature of one. */
+  checkpoint: "BLOOM-HARNESS-CHECKPOINT-v1",
+  witness: "BLOOM-HARNESS-CHECKPOINT-WITNESS-v1",
 } as const;
 export type Domain = (typeof DOMAIN)[keyof typeof DOMAIN];
 
