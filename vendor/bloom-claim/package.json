@@ -1,0 +1,6 @@
+{
+  "name": "bloom-claim-vendored",
+  "private": true,
+  "type": "module",
+  "version": "1.0.0"
+}

@@ -1,0 +1,16 @@
+{
+  "from": "bloom-exchange packages/claim 1.0.0 (cf1dd67)",
+  "files": {
+    "README.md": "b1a90f546920ecbe2d3e1a00ea33348022b5f77262f248ccd8c665720ff32b22",
+    "src/bloom-claim.js": "cf92fcbe7aa5444057281cd1bd03568666a1063da5f65c8d98e2fcb6bb74e193",
+    "src/bloom-claim.d.ts": "c3016e0e78788a24c7f76599905d7c36faf95c09c656271fe4e9ab402450551e",
+    "src/contract-checks.js": "6c7d0be56b25f021ca737c8574d94d7804d83e7922da2b7fdda54ff593a25e04",
+    "src/contract-checks.d.ts": "8ffdf9f33521a58d55a2b64768c881eac3988ef80d09faa770aa9b78491354c6",
+    "src/index.js": "74db54efa2c33ba2690a56f9657c915701b80db442061db44b280aca6aa6160d",
+    "src/index.d.ts": "d87790941d6e95b93e704e5c44cabb9bbd41df589a4c1ddf3408fbc08faffe89",
+    "bin/bloom-verify.js": "7480e3b8b330c3b55966a0dbf71abb63a6151b3f3b6dad48fc22bf249c8deb3c",
+    "schema/bloom-claim-1.schema.json": "6b2df22a3a5bc27b6994ae558ad9670a0767fc3e2226ba4beabe485135baa66c",
+    "vectors/vectors.json": "2e8f3a7b8ae47f77ab367598eb813637fe80115607bd90ae473060cf97c11863",
+    "test/conformance.test.js": "ce7f9fb2752656d2763dd511462c1c0d0f8b7a42bb620fb0708da55967e504a8"
+  }
+}

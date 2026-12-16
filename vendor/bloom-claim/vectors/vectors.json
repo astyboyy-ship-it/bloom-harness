@@ -1,0 +1,1558 @@
+{
+  "schema": "bloom-claim/1 vectors",
+  "kernel_version": "1.0.0",
+  "checker": {
+    "name": "bloom.contract.renewal",
+    "version": "1.0.0",
+    "sha256": "6c7d0be56b25f021ca737c8574d94d7804d83e7922da2b7fdda54ff593a25e04"
+  },
+  "reviewers": [
+    "oJql9HpnWYAv-VX43C0qFKXJnSO-l_hkEn_5ODRVpPA"
+  ],
+  "sources": {
+    "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041": [
+      "MASTER SUBSCRIPTION AGREEMENT\n\n1. Term. This Agreement commences on January 1, 2024 (the \"Effective Date\") and shall continue for an initial term of three (3) years. Thereafter this Agreement shall automatically renew for successive one (1) year renewal terms unless either party gives the other written notice of non-renewal at least sixty (60) days prior to the end of the then-current term.\n\n2. Arbitration. Any dispute shall be resolved by binding arbitration. The arbitration period shall be automatically extended by thirty (30) days if the arbitrator so decides."
+    ],
+    "75c1563abab191751cb54bb3a61f657ffc339e0bb9d4c3fb0bb3ace7938c5905": [
+      "SERVICES AGREEMENT\n\n1. Services. Provider shall deliver the services described in each order form signed by both parties.\n\n2. Fees. Customer shall pay all fees within thirty (30) days of the invoice date. Late amounts bear interest at 1% per month.\n\n3. Termination. Either party may terminate this Agreement for material breach on written notice."
+    ]
+  },
+  "vectors": [
+    {
+      "name": "notice period, two families agree",
+      "claim": {
+        "subject": {
+          "kind": "contract.text",
+          "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+          "label": "synthetic-msa.txt"
+        },
+        "predicate": "contract.notice_period",
+        "value": {
+          "n": 60,
+          "unit": "days"
+        },
+        "evidence": [
+          {
+            "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+            "quote": "sixty (60) days prior to the end of the then-current term",
+            "span": [
+              335,
+              392
+            ]
+          }
+        ],
+        "readers": [
+          {
+            "id": "rules",
+            "family": "rules",
+            "value": {
+              "n": 60,
+              "unit": "days"
+            }
+          },
+          {
+            "id": "model-a",
+            "family": "family-a",
+            "value": {
+              "n": 60,
+              "unit": "days"
+            }
+          }
+        ],
+        "checker": {
+          "name": "bloom.contract.renewal",
+          "version": "1.0.0",
+          "sha256": "6c7d0be56b25f021ca737c8574d94d7804d83e7922da2b7fdda54ff593a25e04"
+        },
+        "checks": [
+          {
+            "id": "source_known",
+            "ok": true
+          },
+          {
+            "id": "quote_on_page",
+            "ok": true
+          },
+          {
+            "id": "value_from_quote",
+            "ok": true
+          },
+          {
+            "id": "derivation_replays",
+            "ok": true
+          },
+          {
+            "id": "clause_type",
+            "ok": true
+          },
+          {
+            "id": "cross_field",
+            "ok": true
+          },
+          {
+            "id": "agreement",
+            "ok": true
+          }
+        ],
+        "verdict": "ADMITTED",
+        "tier": "reconciled",
+        "schema": "bloom-claim/1",
+        "issuer": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+        "at": "2026-12-16T12:00:00.000Z",
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "90302401b79a72dc81ff48b8fe5691f017f0403116c53f01308363ebdebfe19c",
+        "signature": "rJ3474GGogxzLDSB8E7GGGYvq4Mm3rOF5onjof_dQYje3yWyHaQ3vJveel1xBvMspDLJ0QeIwcbvboTHLpK-CA"
+      },
+      "expect": "ADMITTED"
+    },
+    {
+      "name": "renewal term, 1 year equals 12 months, chained after notice",
+      "claim": {
+        "subject": {
+          "kind": "contract.text",
+          "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+          "label": "synthetic-msa.txt"
+        },
+        "predicate": "contract.renewal_term",
+        "value": {
+          "n": 1,
+          "unit": "years"
+        },
+        "evidence": [
+          {
+            "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+            "quote": "shall automatically renew for successive one (1) year renewal terms",
+            "span": [
+              192,
+              259
+            ]
+          }
+        ],
+        "inputs": {
+          "cross_refs": [
+            "90302401b79a72dc81ff48b8fe5691f017f0403116c53f01308363ebdebfe19c"
+          ]
+        },
+        "readers": [
+          {
+            "id": "rules",
+            "family": "rules",
+            "value": {
+              "n": 1,
+              "unit": "years"
+            }
+          },
+          {
+            "id": "model-a",
+            "family": "family-a",
+            "value": {
+              "n": 12,
+              "unit": "months"
+            }
+          }
+        ],
+        "checker": {
+          "name": "bloom.contract.renewal",
+          "version": "1.0.0",
+          "sha256": "6c7d0be56b25f021ca737c8574d94d7804d83e7922da2b7fdda54ff593a25e04"
+        },
+        "checks": [
+          {
+            "id": "source_known",
+            "ok": true
+          },
+          {
+            "id": "quote_on_page",
+            "ok": true
+          },
+          {
+            "id": "value_from_quote",
+            "ok": true
+          },
+          {
+            "id": "derivation_replays",
+            "ok": true
+          },
+          {
+            "id": "clause_type",
+            "ok": true
+          },
+          {
+            "id": "cross_field",
+            "ok": true
+          },
+          {
+            "id": "agreement",
+            "ok": true
+          }
+        ],
+        "verdict": "ADMITTED",
+        "tier": "reconciled",
+        "prev": "90302401b79a72dc81ff48b8fe5691f017f0403116c53f01308363ebdebfe19c",
+        "schema": "bloom-claim/1",
+        "issuer": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+        "at": "2026-12-16T12:00:00.000Z",
+        "hash": "c04b37c6aead4986a916449361e07f3a99a50929af6f393dece36888eb097049",
+        "signature": "hruc05VqpaQAvuwmdByKYcS37-z5H24EF1T4xgPj81-SL4DKjfiM8XKX8sUsH4mJaU6T519A410ALczaD8L7CA"
+      },
+      "expect": "ADMITTED"
+    },
+    {
+      "name": "arbitration extension is not a renewal term",
+      "claim": {
+        "subject": {
+          "kind": "contract.text",
+          "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+          "label": "synthetic-msa.txt"
+        },
+        "predicate": "contract.renewal_term",
+        "value": {
+          "n": 30,
+          "unit": "days"
+        },
+        "evidence": [
+          {
+            "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+            "quote": "The arbitration period shall be automatically extended by thirty (30) days",
+            "span": [
+              465,
+              539
+            ]
+          }
+        ],
+        "readers": [
+          {
+            "id": "rules",
+            "family": "rules",
+            "value": {
+              "n": 30,
+              "unit": "days"
+            }
+          }
+        ],
+        "checker": {
+          "name": "bloom.contract.renewal",
+          "version": "1.0.0",
+          "sha256": "6c7d0be56b25f021ca737c8574d94d7804d83e7922da2b7fdda54ff593a25e04"
+        },
+        "checks": [
+          {
+            "id": "source_known",
+            "ok": true
+          },
+          {
+            "id": "quote_on_page",
+            "ok": true
+          },
+          {
+            "id": "value_from_quote",
+            "ok": true
+          },
+          {
+            "id": "derivation_replays",
+            "ok": true
+          },
+          {
+            "id": "clause_type",
+            "ok": false
+          },
+          {
+            "id": "cross_field",
+            "ok": true
+          }
+        ],
+        "verdict": "HELD:clause_type",
+        "tier": "consistent",
+        "schema": "bloom-claim/1",
+        "issuer": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+        "at": "2026-12-16T12:00:00.000Z",
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "4b92a729f055de8bdd362243a03869cd2e07749f15eba2bd5e1f7561c251947e",
+        "signature": "2wYns-Nu3hyRnWc-Uu2Yb_oDt5t0Nq2BYVs-SdY7Xx1uEySftfj-TWb8RBwbRA2iPVxcS_PSNhSl5HymPXANDw"
+      },
+      "expect": "HELD:clause_type"
+    },
+    {
+      "name": "end date from start plus term minus one day",
+      "claim": {
+        "subject": {
+          "kind": "contract.text",
+          "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+          "label": "synthetic-msa.txt"
+        },
+        "predicate": "contract.expiration_date",
+        "value": "2026-12-31",
+        "evidence": [
+          {
+            "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+            "quote": "This Agreement commences on January 1, 2024 (the \"Effective Date\") and shall continue for an initial term of three (3) years",
+            "span": [
+              40,
+              164
+            ]
+          }
+        ],
+        "inputs": {
+          "derivation": {
+            "rule": "start_plus_term",
+            "start": "2024-01-01",
+            "term": {
+              "n": 3,
+              "unit": "years"
+            },
+            "minus_one_day": true
+          }
+        },
+        "readers": [
+          {
+            "id": "rules",
+            "family": "rules",
+            "value": "2026-12-31"
+          }
+        ],
+        "checker": {
+          "name": "bloom.contract.renewal",
+          "version": "1.0.0",
+          "sha256": "6c7d0be56b25f021ca737c8574d94d7804d83e7922da2b7fdda54ff593a25e04"
+        },
+        "checks": [
+          {
+            "id": "source_known",
+            "ok": true
+          },
+          {
+            "id": "quote_on_page",
+            "ok": true
+          },
+          {
+            "id": "value_from_quote",
+            "ok": true
+          },
+          {
+            "id": "derivation_replays",
+            "ok": true
+          },
+          {
+            "id": "clause_type",
+            "ok": true
+          },
+          {
+            "id": "cross_field",
+            "ok": true
+          }
+        ],
+        "verdict": "ADMITTED",
+        "tier": "consistent",
+        "schema": "bloom-claim/1",
+        "issuer": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+        "at": "2026-12-16T12:00:00.000Z",
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "4b42a2fd36f08c58bd4ebe80fa02bad2f7afc62b67fc688b5747559a54f182ea",
+        "signature": "gcsav9aZLrdU-lfLlp37gKDhbnDeMJNUAtVeGVPN8RmVKUUi3CodAab0-EB5HyDkbWlnQjpGEFcHd0dWX4pLAw"
+      },
+      "expect": "ADMITTED"
+    },
+    {
+      "name": "end date with the wrong date math",
+      "claim": {
+        "subject": {
+          "kind": "contract.text",
+          "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+          "label": "synthetic-msa.txt"
+        },
+        "predicate": "contract.expiration_date",
+        "value": "2026-12-31",
+        "evidence": [
+          {
+            "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+            "quote": "This Agreement commences on January 1, 2024 (the \"Effective Date\") and shall continue for an initial term of three (3) years",
+            "span": [
+              40,
+              164
+            ]
+          }
+        ],
+        "inputs": {
+          "derivation": {
+            "rule": "start_plus_term",
+            "start": "2024-01-01",
+            "term": {
+              "n": 3,
+              "unit": "years"
+            }
+          }
+        },
+        "readers": [
+          {
+            "id": "rules",
+            "family": "rules",
+            "value": "2026-12-31"
+          }
+        ],
+        "checker": {
+          "name": "bloom.contract.renewal",
+          "version": "1.0.0",
+          "sha256": "6c7d0be56b25f021ca737c8574d94d7804d83e7922da2b7fdda54ff593a25e04"
+        },
+        "checks": [
+          {
+            "id": "source_known",
+            "ok": true
+          },
+          {
+            "id": "quote_on_page",
+            "ok": true
+          },
+          {
+            "id": "value_from_quote",
+            "ok": true
+          },
+          {
+            "id": "derivation_replays",
+            "ok": false
+          },
+          {
+            "id": "clause_type",
+            "ok": true
+          },
+          {
+            "id": "cross_field",
+            "ok": true
+          }
+        ],
+        "verdict": "HELD:derivation_replays",
+        "tier": "consistent",
+        "schema": "bloom-claim/1",
+        "issuer": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+        "at": "2026-12-16T12:00:00.000Z",
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "dc9f26a7daf644b1c82c231e59d8ce9b98a8432e073f696375af981fc199e29f",
+        "signature": "mJfYYydbMApge-FX2pF9YpCQ5ApMk00Lb5BMWH1mhK5JI_ypje_lT4b7gzMBsQRiZqJ8X5BPaTH15x1lPghHAg"
+      },
+      "expect": "HELD:derivation_replays"
+    },
+    {
+      "name": "not stated, admitted by absence proof",
+      "claim": {
+        "subject": {
+          "kind": "contract.text",
+          "sha256": "75c1563abab191751cb54bb3a61f657ffc339e0bb9d4c3fb0bb3ace7938c5905",
+          "label": "synthetic-services.txt"
+        },
+        "predicate": "contract.auto_renew",
+        "value": null,
+        "evidence": [],
+        "readers": [
+          {
+            "id": "rules",
+            "family": "rules",
+            "value": null
+          },
+          {
+            "id": "model-a",
+            "family": "family-a",
+            "value": null
+          }
+        ],
+        "checker": {
+          "name": "bloom.contract.renewal",
+          "version": "1.0.0",
+          "sha256": "6c7d0be56b25f021ca737c8574d94d7804d83e7922da2b7fdda54ff593a25e04"
+        },
+        "checks": [
+          {
+            "id": "source_known",
+            "ok": true
+          },
+          {
+            "id": "text_readable",
+            "ok": true
+          },
+          {
+            "id": "absence_search",
+            "ok": true
+          },
+          {
+            "id": "agreement",
+            "ok": true
+          }
+        ],
+        "verdict": "ADMITTED",
+        "tier": "reconciled",
+        "schema": "bloom-claim/1",
+        "issuer": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+        "at": "2026-12-16T12:00:00.000Z",
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "87b698d71d8885b993b736e5ee56af126fbbc81a65cdf7ffc83cc4756b3f0ca4",
+        "signature": "a1oxPIWOP4U3EmnYZT4iAJiTFWwAx9XMj2Qaqd0QO4Y9D_xo2Tnjwzt36fbIZy_469jyr2A9FS4kMd6pwtemBA"
+      },
+      "expect": "ADMITTED"
+    },
+    {
+      "name": "not stated, but both readers are one model family",
+      "claim": {
+        "subject": {
+          "kind": "contract.text",
+          "sha256": "75c1563abab191751cb54bb3a61f657ffc339e0bb9d4c3fb0bb3ace7938c5905",
+          "label": "synthetic-services.txt"
+        },
+        "predicate": "contract.auto_renew",
+        "value": null,
+        "evidence": [],
+        "readers": [
+          {
+            "id": "a",
+            "family": "family-a",
+            "value": null
+          },
+          {
+            "id": "b",
+            "family": "family-a",
+            "value": null
+          }
+        ],
+        "checker": {
+          "name": "bloom.contract.renewal",
+          "version": "1.0.0",
+          "sha256": "6c7d0be56b25f021ca737c8574d94d7804d83e7922da2b7fdda54ff593a25e04"
+        },
+        "checks": [
+          {
+            "id": "source_known",
+            "ok": true
+          },
+          {
+            "id": "text_readable",
+            "ok": true
+          },
+          {
+            "id": "absence_search",
+            "ok": true
+          },
+          {
+            "id": "agreement",
+            "ok": false
+          }
+        ],
+        "verdict": "HELD:agreement",
+        "tier": "reconciled",
+        "schema": "bloom-claim/1",
+        "issuer": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+        "at": "2026-12-16T12:00:00.000Z",
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "99c8383990a9f798260433c08f33f10082486cd953416f5b966389735447fb18",
+        "signature": "YP4-1Nr35BGYR6oso76m_shP4BvZkdO-x92JwUbv9dOxRBEjhBa_xUvDaAtIPMjTNx0eeP1Ova5HDdjvc8mjAA"
+      },
+      "expect": "HELD:agreement"
+    },
+    {
+      "name": "not stated, but the contract has renewal language",
+      "claim": {
+        "subject": {
+          "kind": "contract.text",
+          "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+          "label": "synthetic-msa.txt"
+        },
+        "predicate": "contract.auto_renew",
+        "value": null,
+        "evidence": [],
+        "readers": [
+          {
+            "id": "rules",
+            "family": "rules",
+            "value": null
+          },
+          {
+            "id": "model-a",
+            "family": "family-a",
+            "value": null
+          }
+        ],
+        "checker": {
+          "name": "bloom.contract.renewal",
+          "version": "1.0.0",
+          "sha256": "6c7d0be56b25f021ca737c8574d94d7804d83e7922da2b7fdda54ff593a25e04"
+        },
+        "checks": [
+          {
+            "id": "source_known",
+            "ok": true
+          },
+          {
+            "id": "text_readable",
+            "ok": true
+          },
+          {
+            "id": "absence_search",
+            "ok": false
+          },
+          {
+            "id": "agreement",
+            "ok": true
+          }
+        ],
+        "verdict": "HELD:absence_search",
+        "tier": "reconciled",
+        "schema": "bloom-claim/1",
+        "issuer": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+        "at": "2026-12-16T12:00:00.000Z",
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "29ce9540d7ac551ddc1057190c17ca9aec3556bb6478ade1ebe40a603b39313f",
+        "signature": "OGUUhxQ1t2EIWNKilHdJBkZeBTjl8npkD0wLuG8jzhqcklsThVogdRIzPDXSKVlf1xkVCDLquxmcVFNVMC4BAg"
+      },
+      "expect": "HELD:absence_search"
+    },
+    {
+      "name": "a third family disagrees",
+      "claim": {
+        "subject": {
+          "kind": "contract.text",
+          "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+          "label": "synthetic-msa.txt"
+        },
+        "predicate": "contract.notice_period",
+        "value": {
+          "n": 60,
+          "unit": "days"
+        },
+        "evidence": [
+          {
+            "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+            "quote": "sixty (60) days prior to the end of the then-current term",
+            "span": [
+              335,
+              392
+            ]
+          }
+        ],
+        "readers": [
+          {
+            "id": "rules",
+            "family": "rules",
+            "value": {
+              "n": 60,
+              "unit": "days"
+            }
+          },
+          {
+            "id": "model-a",
+            "family": "family-a",
+            "value": {
+              "n": 60,
+              "unit": "days"
+            }
+          },
+          {
+            "id": "model-b",
+            "family": "family-b",
+            "value": {
+              "n": 30,
+              "unit": "days"
+            }
+          }
+        ],
+        "checker": {
+          "name": "bloom.contract.renewal",
+          "version": "1.0.0",
+          "sha256": "6c7d0be56b25f021ca737c8574d94d7804d83e7922da2b7fdda54ff593a25e04"
+        },
+        "checks": [
+          {
+            "id": "source_known",
+            "ok": true
+          },
+          {
+            "id": "quote_on_page",
+            "ok": true
+          },
+          {
+            "id": "value_from_quote",
+            "ok": true
+          },
+          {
+            "id": "derivation_replays",
+            "ok": true
+          },
+          {
+            "id": "clause_type",
+            "ok": true
+          },
+          {
+            "id": "cross_field",
+            "ok": true
+          },
+          {
+            "id": "agreement",
+            "ok": false
+          }
+        ],
+        "verdict": "HELD:agreement",
+        "tier": "reconciled",
+        "schema": "bloom-claim/1",
+        "issuer": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+        "at": "2026-12-16T12:00:00.000Z",
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "b4e766a71d0ee5da735a59b28d2315d30a6ee6b6bd774fa93da1d5c536e3d66c",
+        "signature": "Vne9k_A9KkpVg1dfTNJ3HgxnU6BducHfDVolgtHzGwwzc-XKSysYOf3rWYIIWgH-CPAbo1Be-WCsOva8n5YzAg"
+      },
+      "expect": "HELD:agreement"
+    },
+    {
+      "name": "quote not at its stated span",
+      "claim": {
+        "subject": {
+          "kind": "contract.text",
+          "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+          "label": "synthetic-msa.txt"
+        },
+        "predicate": "contract.notice_period",
+        "value": {
+          "n": 60,
+          "unit": "days"
+        },
+        "evidence": [
+          {
+            "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+            "quote": "sixty (60) days prior to the end of the then-current term",
+            "span": [
+              0,
+              57
+            ]
+          }
+        ],
+        "readers": [
+          {
+            "id": "rules",
+            "family": "rules",
+            "value": {
+              "n": 60,
+              "unit": "days"
+            }
+          }
+        ],
+        "checker": {
+          "name": "bloom.contract.renewal",
+          "version": "1.0.0",
+          "sha256": "6c7d0be56b25f021ca737c8574d94d7804d83e7922da2b7fdda54ff593a25e04"
+        },
+        "checks": [
+          {
+            "id": "source_known",
+            "ok": true
+          },
+          {
+            "id": "quote_on_page",
+            "ok": false
+          },
+          {
+            "id": "value_from_quote",
+            "ok": true
+          },
+          {
+            "id": "derivation_replays",
+            "ok": true
+          },
+          {
+            "id": "clause_type",
+            "ok": false
+          },
+          {
+            "id": "cross_field",
+            "ok": true
+          }
+        ],
+        "verdict": "HELD:quote_on_page",
+        "tier": "consistent",
+        "schema": "bloom-claim/1",
+        "issuer": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+        "at": "2026-12-16T12:00:00.000Z",
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "2b39d2b39e7637ea9f2ab39978481277b68319e9b47e97f2a7233e5e226c0cb7",
+        "signature": "GT0z7wKm-s_A9y0v1njQr8f9oVzi-nZfDV14PrBnVyKMa1ow3Y1n8IyxVTAp9j56a0wqeEuVyj18CXJMed01BA"
+      },
+      "expect": "HELD:quote_on_page"
+    },
+    {
+      "name": "a renewal term no longer than the notice period it cites",
+      "claim": {
+        "subject": {
+          "kind": "contract.text",
+          "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+          "label": "synthetic-msa.txt"
+        },
+        "predicate": "contract.renewal_term",
+        "value": {
+          "n": 60,
+          "unit": "days"
+        },
+        "evidence": [
+          {
+            "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+            "quote": "sixty (60) days prior to the end of the then-current term",
+            "span": [
+              335,
+              392
+            ]
+          }
+        ],
+        "inputs": {
+          "cross_refs": [
+            "90302401b79a72dc81ff48b8fe5691f017f0403116c53f01308363ebdebfe19c"
+          ]
+        },
+        "readers": [
+          {
+            "id": "rules",
+            "family": "rules",
+            "value": {
+              "n": 60,
+              "unit": "days"
+            }
+          }
+        ],
+        "checker": {
+          "name": "bloom.contract.renewal",
+          "version": "1.0.0",
+          "sha256": "6c7d0be56b25f021ca737c8574d94d7804d83e7922da2b7fdda54ff593a25e04"
+        },
+        "checks": [
+          {
+            "id": "source_known",
+            "ok": true
+          },
+          {
+            "id": "quote_on_page",
+            "ok": true
+          },
+          {
+            "id": "value_from_quote",
+            "ok": true
+          },
+          {
+            "id": "derivation_replays",
+            "ok": true
+          },
+          {
+            "id": "clause_type",
+            "ok": true
+          },
+          {
+            "id": "cross_field",
+            "ok": false
+          }
+        ],
+        "verdict": "HELD:cross_field",
+        "tier": "consistent",
+        "schema": "bloom-claim/1",
+        "issuer": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+        "at": "2026-12-16T12:00:00.000Z",
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "a32814b42cbbe54745caf17d144c52438da6ab99dd92a7c3385e1a0de5f0b13b",
+        "signature": "w869rmDzSxBOp5QeBapixvKVpalMKHUHamqMOrKuQwD4BUzVsh-1zwUu2y-8yEaIY3yh9SsIKE-q39P3QMy3DQ"
+      },
+      "expect": "HELD:cross_field"
+    },
+    {
+      "name": "a person's signed fix of a held claim",
+      "claim": {
+        "subject": {
+          "kind": "contract.text",
+          "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+          "label": "synthetic-msa.txt"
+        },
+        "predicate": "contract.renewal_term",
+        "value": null,
+        "evidence": [
+          {
+            "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+            "quote": "The arbitration period shall be automatically extended by thirty (30) days",
+            "span": [
+              465,
+              539
+            ]
+          }
+        ],
+        "inputs": {
+          "review_of": "4b92a729f055de8bdd362243a03869cd2e07749f15eba2bd5e1f7561c251947e",
+          "decision": "fix"
+        },
+        "checker": {
+          "name": "bloom.review",
+          "version": "1.0.0",
+          "sha256": "2e127e4493da0eb70bc67327123d0f7abe86c5b104d616ed49f99992837358b8"
+        },
+        "checks": [
+          {
+            "id": "person_signed",
+            "ok": true
+          }
+        ],
+        "verdict": "ADMITTED",
+        "tier": "human_reviewed",
+        "at": "2026-12-16T12:00:00.000Z",
+        "schema": "bloom-claim/1",
+        "issuer": "oJql9HpnWYAv-VX43C0qFKXJnSO-l_hkEn_5ODRVpPA",
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "cef6c23ceb438a5eb95c2b70a6e3c82265e0316768f723ba33b009dff85e151e",
+        "signature": "ffGMBbsEYw5zIkOJuIQ4cl747L6iJD7EkT73BX0XWRxN8navrZtE6wNHWVrQsqPteoPIheWZpzrkNJMMIzXWCA"
+      },
+      "expect": "ADMITTED"
+    },
+    {
+      "name": "value changed after signing",
+      "claim": {
+        "subject": {
+          "kind": "contract.text",
+          "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+          "label": "synthetic-msa.txt"
+        },
+        "predicate": "contract.notice_period",
+        "value": {
+          "n": 90,
+          "unit": "days"
+        },
+        "evidence": [
+          {
+            "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+            "quote": "sixty (60) days prior to the end of the then-current term",
+            "span": [
+              335,
+              392
+            ]
+          }
+        ],
+        "readers": [
+          {
+            "id": "rules",
+            "family": "rules",
+            "value": {
+              "n": 60,
+              "unit": "days"
+            }
+          },
+          {
+            "id": "model-a",
+            "family": "family-a",
+            "value": {
+              "n": 60,
+              "unit": "days"
+            }
+          }
+        ],
+        "checker": {
+          "name": "bloom.contract.renewal",
+          "version": "1.0.0",
+          "sha256": "6c7d0be56b25f021ca737c8574d94d7804d83e7922da2b7fdda54ff593a25e04"
+        },
+        "checks": [
+          {
+            "id": "source_known",
+            "ok": true
+          },
+          {
+            "id": "quote_on_page",
+            "ok": true
+          },
+          {
+            "id": "value_from_quote",
+            "ok": true
+          },
+          {
+            "id": "derivation_replays",
+            "ok": true
+          },
+          {
+            "id": "clause_type",
+            "ok": true
+          },
+          {
+            "id": "cross_field",
+            "ok": true
+          },
+          {
+            "id": "agreement",
+            "ok": true
+          }
+        ],
+        "verdict": "ADMITTED",
+        "tier": "reconciled",
+        "schema": "bloom-claim/1",
+        "issuer": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+        "at": "2026-12-16T12:00:00.000Z",
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "90302401b79a72dc81ff48b8fe5691f017f0403116c53f01308363ebdebfe19c",
+        "signature": "rJ3474GGogxzLDSB8E7GGGYvq4Mm3rOF5onjof_dQYje3yWyHaQ3vJveel1xBvMspDLJ0QeIwcbvboTHLpK-CA"
+      },
+      "expect": "REJECTED"
+    },
+    {
+      "name": "re-signed with a value the checker does not support",
+      "claim": {
+        "subject": {
+          "kind": "contract.text",
+          "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+          "label": "synthetic-msa.txt"
+        },
+        "predicate": "contract.notice_period",
+        "value": {
+          "n": 90,
+          "unit": "days"
+        },
+        "evidence": [
+          {
+            "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+            "quote": "sixty (60) days prior to the end of the then-current term",
+            "span": [
+              335,
+              392
+            ]
+          }
+        ],
+        "readers": [
+          {
+            "id": "rules",
+            "family": "rules",
+            "value": {
+              "n": 60,
+              "unit": "days"
+            }
+          },
+          {
+            "id": "model-a",
+            "family": "family-a",
+            "value": {
+              "n": 60,
+              "unit": "days"
+            }
+          }
+        ],
+        "checker": {
+          "name": "bloom.contract.renewal",
+          "version": "1.0.0",
+          "sha256": "6c7d0be56b25f021ca737c8574d94d7804d83e7922da2b7fdda54ff593a25e04"
+        },
+        "checks": [
+          {
+            "id": "source_known",
+            "ok": true
+          },
+          {
+            "id": "quote_on_page",
+            "ok": true
+          },
+          {
+            "id": "value_from_quote",
+            "ok": true
+          },
+          {
+            "id": "derivation_replays",
+            "ok": true
+          },
+          {
+            "id": "clause_type",
+            "ok": true
+          },
+          {
+            "id": "cross_field",
+            "ok": true
+          },
+          {
+            "id": "agreement",
+            "ok": true
+          }
+        ],
+        "verdict": "ADMITTED",
+        "tier": "reconciled",
+        "schema": "bloom-claim/1",
+        "issuer": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+        "at": "2026-12-16T12:00:00.000Z",
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "18f02375229a0683f3d4cc1ef96daf3def74eae3cca3dd74ba99684230c87e0f",
+        "signature": "3v8CMGweHQocPgsLMXUWIZVR0uOfabliywiKbW3HAIawnDQhsH_PLj7uzNuCmieiOSdYtz2sITcr87N9n687BA"
+      },
+      "expect": "REJECTED"
+    },
+    {
+      "name": "signature altered",
+      "claim": {
+        "subject": {
+          "kind": "contract.text",
+          "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+          "label": "synthetic-msa.txt"
+        },
+        "predicate": "contract.notice_period",
+        "value": {
+          "n": 60,
+          "unit": "days"
+        },
+        "evidence": [
+          {
+            "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+            "quote": "sixty (60) days prior to the end of the then-current term",
+            "span": [
+              335,
+              392
+            ]
+          }
+        ],
+        "readers": [
+          {
+            "id": "rules",
+            "family": "rules",
+            "value": {
+              "n": 60,
+              "unit": "days"
+            }
+          },
+          {
+            "id": "model-a",
+            "family": "family-a",
+            "value": {
+              "n": 60,
+              "unit": "days"
+            }
+          }
+        ],
+        "checker": {
+          "name": "bloom.contract.renewal",
+          "version": "1.0.0",
+          "sha256": "6c7d0be56b25f021ca737c8574d94d7804d83e7922da2b7fdda54ff593a25e04"
+        },
+        "checks": [
+          {
+            "id": "source_known",
+            "ok": true
+          },
+          {
+            "id": "quote_on_page",
+            "ok": true
+          },
+          {
+            "id": "value_from_quote",
+            "ok": true
+          },
+          {
+            "id": "derivation_replays",
+            "ok": true
+          },
+          {
+            "id": "clause_type",
+            "ok": true
+          },
+          {
+            "id": "cross_field",
+            "ok": true
+          },
+          {
+            "id": "agreement",
+            "ok": true
+          }
+        ],
+        "verdict": "ADMITTED",
+        "tier": "reconciled",
+        "schema": "bloom-claim/1",
+        "issuer": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+        "at": "2026-12-16T12:00:00.000Z",
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "90302401b79a72dc81ff48b8fe5691f017f0403116c53f01308363ebdebfe19c",
+        "signature": "rJ3474GGogxzLDSB8E7GGGYvq4Mm3rOF5onjof_dQYje3yWyHaQ3vJveel1xBvMspDLJ0QeIwcbvboTHLpK-CB"
+      },
+      "expect": "REJECTED"
+    },
+    {
+      "name": "unknown signature algorithm",
+      "claim": {
+        "subject": {
+          "kind": "contract.text",
+          "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+          "label": "synthetic-msa.txt"
+        },
+        "predicate": "contract.notice_period",
+        "value": {
+          "n": 60,
+          "unit": "days"
+        },
+        "evidence": [
+          {
+            "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+            "quote": "sixty (60) days prior to the end of the then-current term",
+            "span": [
+              335,
+              392
+            ]
+          }
+        ],
+        "readers": [
+          {
+            "id": "rules",
+            "family": "rules",
+            "value": {
+              "n": 60,
+              "unit": "days"
+            }
+          },
+          {
+            "id": "model-a",
+            "family": "family-a",
+            "value": {
+              "n": 60,
+              "unit": "days"
+            }
+          }
+        ],
+        "checker": {
+          "name": "bloom.contract.renewal",
+          "version": "1.0.0",
+          "sha256": "6c7d0be56b25f021ca737c8574d94d7804d83e7922da2b7fdda54ff593a25e04"
+        },
+        "checks": [
+          {
+            "id": "source_known",
+            "ok": true
+          },
+          {
+            "id": "quote_on_page",
+            "ok": true
+          },
+          {
+            "id": "value_from_quote",
+            "ok": true
+          },
+          {
+            "id": "derivation_replays",
+            "ok": true
+          },
+          {
+            "id": "clause_type",
+            "ok": true
+          },
+          {
+            "id": "cross_field",
+            "ok": true
+          },
+          {
+            "id": "agreement",
+            "ok": true
+          }
+        ],
+        "verdict": "ADMITTED",
+        "tier": "reconciled",
+        "schema": "bloom-claim/1",
+        "issuer": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+        "at": "2026-12-16T12:00:00.000Z",
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "algs": [
+          "Ed25519",
+          "RSA-2048"
+        ],
+        "cosigner_keys": [
+          "AAAA"
+        ],
+        "hash": "ea2906e64e45b22412e26a8eb3afdb4a8c4e925245f5bd6dfdc7afb60f14994e",
+        "signature": "Cdtfb-mVxyl8r3rqDE0JGoAyB3E6PYEb-qGXr4clk2JHeVf9bYMpGfSmHAE0pI2Tvkb0CB7lYaentlznx4SWAg"
+      },
+      "expect": "REJECTED"
+    },
+    {
+      "name": "cosignature without algs",
+      "claim": {
+        "subject": {
+          "kind": "contract.text",
+          "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+          "label": "synthetic-msa.txt"
+        },
+        "predicate": "contract.notice_period",
+        "value": {
+          "n": 60,
+          "unit": "days"
+        },
+        "evidence": [
+          {
+            "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+            "quote": "sixty (60) days prior to the end of the then-current term",
+            "span": [
+              335,
+              392
+            ]
+          }
+        ],
+        "readers": [
+          {
+            "id": "rules",
+            "family": "rules",
+            "value": {
+              "n": 60,
+              "unit": "days"
+            }
+          },
+          {
+            "id": "model-a",
+            "family": "family-a",
+            "value": {
+              "n": 60,
+              "unit": "days"
+            }
+          }
+        ],
+        "checker": {
+          "name": "bloom.contract.renewal",
+          "version": "1.0.0",
+          "sha256": "6c7d0be56b25f021ca737c8574d94d7804d83e7922da2b7fdda54ff593a25e04"
+        },
+        "checks": [
+          {
+            "id": "source_known",
+            "ok": true
+          },
+          {
+            "id": "quote_on_page",
+            "ok": true
+          },
+          {
+            "id": "value_from_quote",
+            "ok": true
+          },
+          {
+            "id": "derivation_replays",
+            "ok": true
+          },
+          {
+            "id": "clause_type",
+            "ok": true
+          },
+          {
+            "id": "cross_field",
+            "ok": true
+          },
+          {
+            "id": "agreement",
+            "ok": true
+          }
+        ],
+        "verdict": "ADMITTED",
+        "tier": "reconciled",
+        "schema": "bloom-claim/1",
+        "issuer": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+        "at": "2026-12-16T12:00:00.000Z",
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "90302401b79a72dc81ff48b8fe5691f017f0403116c53f01308363ebdebfe19c",
+        "signature": "rJ3474GGogxzLDSB8E7GGGYvq4Mm3rOF5onjof_dQYje3yWyHaQ3vJveel1xBvMspDLJ0QeIwcbvboTHLpK-CA",
+        "cosignatures": [
+          "AAAA"
+        ]
+      },
+      "expect": "REJECTED"
+    },
+    {
+      "name": "checker hash is not the registered code",
+      "claim": {
+        "subject": {
+          "kind": "contract.text",
+          "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+          "label": "synthetic-msa.txt"
+        },
+        "predicate": "contract.notice_period",
+        "value": {
+          "n": 60,
+          "unit": "days"
+        },
+        "evidence": [
+          {
+            "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+            "quote": "sixty (60) days prior to the end of the then-current term",
+            "span": [
+              335,
+              392
+            ]
+          }
+        ],
+        "readers": [
+          {
+            "id": "rules",
+            "family": "rules",
+            "value": {
+              "n": 60,
+              "unit": "days"
+            }
+          },
+          {
+            "id": "model-a",
+            "family": "family-a",
+            "value": {
+              "n": 60,
+              "unit": "days"
+            }
+          }
+        ],
+        "checker": {
+          "name": "bloom.contract.renewal",
+          "version": "1.0.0",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+        },
+        "checks": [
+          {
+            "id": "source_known",
+            "ok": true
+          },
+          {
+            "id": "quote_on_page",
+            "ok": true
+          },
+          {
+            "id": "value_from_quote",
+            "ok": true
+          },
+          {
+            "id": "derivation_replays",
+            "ok": true
+          },
+          {
+            "id": "clause_type",
+            "ok": true
+          },
+          {
+            "id": "cross_field",
+            "ok": true
+          },
+          {
+            "id": "agreement",
+            "ok": true
+          }
+        ],
+        "verdict": "ADMITTED",
+        "tier": "reconciled",
+        "schema": "bloom-claim/1",
+        "issuer": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+        "at": "2026-12-16T12:00:00.000Z",
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "dbf0ad819a060874366cc536eaa3572860e6bbe10da921447f51726a6baa65e1",
+        "signature": "FtggEp6kuADCNEVrLcBvulNZ9SZME8tbcEoTSmYcxhVe5jXsaIwAI5vSpeMFUn1nd6bqbLQ3GbSNqj_jegAKBw"
+      },
+      "expect": "REJECTED"
+    },
+    {
+      "name": "tier above what the checks support",
+      "claim": {
+        "subject": {
+          "kind": "contract.text",
+          "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+          "label": "synthetic-msa.txt"
+        },
+        "predicate": "contract.expiration_date",
+        "value": "2026-12-31",
+        "evidence": [
+          {
+            "sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+            "quote": "This Agreement commences on January 1, 2024 (the \"Effective Date\") and shall continue for an initial term of three (3) years",
+            "span": [
+              40,
+              164
+            ]
+          }
+        ],
+        "inputs": {
+          "derivation": {
+            "rule": "start_plus_term",
+            "start": "2024-01-01",
+            "term": {
+              "n": 3,
+              "unit": "years"
+            },
+            "minus_one_day": true
+          }
+        },
+        "readers": [
+          {
+            "id": "rules",
+            "family": "rules",
+            "value": "2026-12-31"
+          }
+        ],
+        "checker": {
+          "name": "bloom.contract.renewal",
+          "version": "1.0.0",
+          "sha256": "6c7d0be56b25f021ca737c8574d94d7804d83e7922da2b7fdda54ff593a25e04"
+        },
+        "checks": [
+          {
+            "id": "source_known",
+            "ok": true
+          },
+          {
+            "id": "quote_on_page",
+            "ok": true
+          },
+          {
+            "id": "value_from_quote",
+            "ok": true
+          },
+          {
+            "id": "derivation_replays",
+            "ok": true
+          },
+          {
+            "id": "clause_type",
+            "ok": true
+          },
+          {
+            "id": "cross_field",
+            "ok": true
+          }
+        ],
+        "verdict": "ADMITTED",
+        "tier": "dual_human",
+        "schema": "bloom-claim/1",
+        "issuer": "0EqyMnQrtKs6E2i9RhXk5tAiSrcaAWuvhSCjMsl3hzc",
+        "at": "2026-12-16T12:00:00.000Z",
+        "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+        "hash": "44e3826d93d18a753d4197be9deba3ce6c4834f9ce93b2ec84fd7dd42a713213",
+        "signature": "9oopR2Yt4GsWI7gyWuaDpK8gqj1zKZSgNmLKqHdLXn9cQdSNaxUgRZJUe87H4cSWdiiGhedpHe2EeZQ0Ars2DA"
+      },
+      "expect": "REJECTED"
+    }
+  ],
+  "requirements": [
+    {
+      "name": "notice of at most 90 days, reconciled",
+      "requirement": {
+        "predicate": "contract.notice_period",
+        "subject_sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+        "min_tier": "reconciled",
+        "value": {
+          "lte": 90
+        }
+      },
+      "expect": true
+    },
+    {
+      "name": "notice needs human review",
+      "requirement": {
+        "predicate": "contract.notice_period",
+        "subject_sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+        "min_tier": "human_reviewed"
+      },
+      "expect": false
+    },
+    {
+      "name": "end date after 2026-06-30",
+      "requirement": {
+        "predicate": "contract.expiration_date",
+        "value": {
+          "after": "2026-06-30"
+        }
+      },
+      "expect": true
+    },
+    {
+      "name": "auto-renew stated",
+      "requirement": {
+        "predicate": "contract.auto_renew",
+        "subject_sha256": "ad00bb3acb8cbc3d374b75233268dca7d00a164ed69d0cc2ddd0720676332041",
+        "value": {
+          "not_null": true
+        }
+      },
+      "expect": false
+    }
+  ]
+}
