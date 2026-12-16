@@ -11,7 +11,7 @@ import { classify, inputDigest, realish, type Payload, type RuntimeAction } from
 import { closeSummary, CODE_TEXT, DEFAULT_BUDGETS, decide, decideError, initState, replay, watchBroken, type ActionRecord, type Budgets, type Decision, type StartRecord, type State, type TraceRecord, type Watch } from "./decide.ts";
 import { callRef, FINAL, OUTCOME_EVENTS, outcomeText } from "./outcomes.ts";
 import { assertClean, LeakBlocked, redactor } from "./firewall.ts";
-import { facts, PACKET_MD, PROOF_SCHEMA, renderPacket, verifyHarnessProof, type Proof, type ProofBody } from "./packet.ts";
+import { facts, PACKET_MD, sealProof, verifyHarnessProof, type ProofBody } from "./packet.ts";
 import { bindBoundaryProof, DRIFT_HINT, PolicyError, policyDigest, policyFromText, type BoundaryBinding } from "./policy.ts";
 import { bindLeaseProblems, type Lease } from "./lease.ts";
 import { appendRecord, chain, lineOf, readLayout, readTrace, SESSION_ENV, SessionError, TOOL, TRACE, withLock } from "./session.ts";
@@ -640,14 +640,8 @@ function packet(p: Parsed, io: RuntimeIo): number {
       throw new UsageError(`--pq-key: ${(e as Error).message}`);
     }
   }
-  const body: ProofBody = { schema: PROOF_SCHEMA, tool: { ...TOOL }, issued_at: now(), ...facts(rp), trace: { file: TRACE, records: records.length, head: rp.head }, signer: { kind: "key-file", label: "Ed25519 key file (--key)", public_key: signer.publicKey }, ...algFields(signer), checker: checkerOf() };
-  const md = renderPacket(body, records.filter((r): r is ActionRecord => (r as ActionRecord).kind === "action"));
-  const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
-  const unsigned = { ...body, artifacts: [{ path: PACKET_MD, sha256: sha(md) }, { path: TRACE, sha256: sha(traceText) }] };
-  const digest = hashOf(unsigned);
-  const proof: Proof = { ...unsigned, digest, signature: signer.sign(DOMAIN.proof, digest), ...cosign(signer, DOMAIN.proof, digest) };
-  if (!verifySignature(proof.signer.public_key, DOMAIN.proof, digest, proof.signature) || agilityProblems(proof as unknown as Record<string, unknown>, DOMAIN.proof, digest).length)
-    throw new Error("the signature does not verify under the key it was made with; nothing was written");
+  const { proof, md } = sealProof(rp, records, traceText, signer, now());
+  const body: ProofBody = proof;
   const proofText = `${JSON.stringify(proof, null, 2)}\n`;
   // A folder under the working directory is shown as the relative path to type; anything else, redacted.
   const cwd = real(io.cwd);

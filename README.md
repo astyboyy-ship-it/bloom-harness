@@ -313,6 +313,38 @@ does not verify, and a key inside the output folder.
 
 The rest of this README describes the mandate kernel.
 
+## Opt-in additions (after 0.3.0)
+
+None of these changes a session, a packet or a receipt made without them.
+
+### Boundary leases, call by call
+
+`bloom-harness run --lease lease.json --lease-trust <key> -- <agent>` runs the session under a signed
+`bloom-boundary-lease/1` (from `bloom-boundary lease issue`). The lease must verify (digest, signature under
+`BLOOM-BOUNDARY-LEASE-v1`, idempotency key, epoch), be signed by the pinned key, not have expired, and, with
+`--boundary-proof`, be issued under that proof's lock. Otherwise the session does not start. The signed lease is
+kept in the chained start record, and every call is checked against it as well as against the policy:
+
+| Code | Blocks when |
+|---|---|
+| `OUTSIDE_LEASE` | an MCP tool the lease does not grant, a granted tool whose scopes the lease does not allow, or spend under a $0 cap |
+| `LEASE_NOT_YET_VALID`, `LEASE_EXPIRED` | any call before `not_before` or from `not_after` on |
+
+These are the lease's own codes, never the policy's, and no approval lifts them: a policy cannot widen authority
+handed down from elsewhere. `verify` recomputes them from the trace like every other decision, and the packet names
+the lease. Limits: the host's own tools (Read, Edit, Bash) stay under the policy alone; the tool digests a lease pins
+are of tool definitions, which the hook never sees, so they are not checked per call; a spend cap above $0 is not
+enforced as an amount, because the hook cannot see one.
+
+### Conduct as a claim (bloom-claim/1)
+
+`src/claim.ts` turns a signed packet into a `conduct.in_policy` claim of the shared kernel (`vendor/bloom-claim`):
+`proofToClaim(proof, signer, { trace, packet })`. The claim carries the packet in `inputs`, and its checker
+`bloom.harness.conduct` re-runs `verifyHarnessProof` on it. Checks: `chain.intact`, `calls.in_policy` (every decision
+recomputed from the policy and the lease), `session.closed`, `budget.not_spent`, `lease.held`, `value.matches`. A
+packet over budget gives `HELD:budget.not_spent`; a claim that says ADMITTED over an altered packet is REJECTED by
+`verifyClaim`. The packet's signer must be the claim's issuer or a key in the context's `harnessTrust`.
+
 ## What it is, and what it is not
 
 The harness decides whether each call may run, runs it with a timeout, and proves what was asked and what came

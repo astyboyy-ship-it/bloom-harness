@@ -17,3 +17,7 @@ export { APPROVABLE, decide as decideRuntime, DEFAULT_BUDGETS, HALTS as RUNTIME_
 export { assertClean, LeakBlocked, redactor, scan } from "./runtime/firewall.ts";
 export { PROOF_SCHEMA, renderPacket, verifyHarnessProof, type Proof } from "./runtime/packet.ts";
 export { bindBoundaryProof, parsePolicy, policyDigest, PolicyError, type Policy } from "./runtime/policy.ts";
+// Opt-in: Boundary leases checked per call, and a runtime packet as a bloom-claim/1 conduct claim.
+export { bindLeaseProblems, LEASE_CODES, leaseCode, leaseProblems, type Lease } from "./runtime/lease.ts";
+export { CONDUCT_CHECKER, CONDUCT_PREDICATE, proofToClaim } from "./claim.ts";
+export { sealProof } from "./runtime/packet.ts";

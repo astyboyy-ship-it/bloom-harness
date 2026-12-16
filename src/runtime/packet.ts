@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { canonicalize, HEX64, hashOf } from "../canonical.ts";
-import { agilityProblems, type Pin } from "../agility.ts";
-import { DOMAIN, isPublicKey, isSignature, verifySignature } from "../keys.ts";
+import { agilityProblems, algFields, checkerOf, cosign, type Pin } from "../agility.ts";
+import { DOMAIN, isPublicKey, isSignature, verifySignature, type Signer } from "../keys.ts";
 import { parseJsonl } from "../sinks.ts";
 import { CODE_TEXT, HALTS, HARD, replay, summarize, watchBroken, type ActionRecord, type Budgets, type Replay, type Summary, type Watch } from "./decide.ts";
 import { LEASE_CODES, leaseSummary } from "./lease.ts";
@@ -131,6 +131,21 @@ export function renderPacket(p: ProofBody, actions: ActionRecord[]): string {
     "",
   );
   return L.join("\n");
+}
+
+/**
+ * Signs a replayed session: the proof body from the trace, the packet rendered from it, and the sha256 of both files.
+ * `packet` writes what this returns; the claim adapter (../claim.ts) and the tests sign in process with it.
+ */
+export function sealProof(rp: Replay, records: unknown[], traceText: string, signer: Signer, issued_at: string): { proof: Proof; md: string } {
+  const body: ProofBody = { schema: PROOF_SCHEMA, tool: { ...TOOL }, issued_at, ...facts(rp), trace: { file: TRACE, records: records.length, head: rp.head }, signer: { kind: "key-file", label: "Ed25519 key file (--key)", public_key: signer.publicKey }, ...algFields(signer), checker: checkerOf() };
+  const md = renderPacket(body, records.filter((r): r is ActionRecord => (r as ActionRecord).kind === "action"));
+  const unsigned = { ...body, artifacts: [{ path: PACKET_MD, sha256: sha256(Buffer.from(md, "utf8")) }, { path: TRACE, sha256: sha256(Buffer.from(traceText, "utf8")) }] };
+  const digest = hashOf(unsigned);
+  const proof: Proof = { ...unsigned, digest, signature: signer.sign(DOMAIN.proof, digest), ...cosign(signer, DOMAIN.proof, digest) };
+  if (!verifySignature(proof.signer.public_key, DOMAIN.proof, digest, proof.signature) || agilityProblems(proof as unknown as Record<string, unknown>, DOMAIN.proof, digest).length)
+    throw new Error("the signature does not verify under the key it was made with; nothing was written");
+  return { proof, md };
 }
 
 export type VerifyResult = { ok: boolean; trusted: boolean; problems: string[]; notes: string[]; signer: string | null; verdict: string | null };
