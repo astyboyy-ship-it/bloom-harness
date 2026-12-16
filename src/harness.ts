@@ -1,7 +1,7 @@
 import { recordable, type Action } from "./action.ts";
 import type { Approval } from "./approval.ts";
-import { assertPlainJson, GENESIS, hashOf, isIso, sha256Hex } from "./canonical.ts";
-import { decide, settle, zeroCounters, type Check, type Counters, type HaltReason, type Revocation } from "./clamps.ts";
+import { assertPlainJson, GENESIS, hashOf, isIso, normalized, sha256Hex } from "./canonical.ts";
+import { decide, settle, zeroCounters, type Check, type ClaimContext, type Counters, type HaltReason, type Revocation } from "./clamps.ts";
 import type { Signer } from "./keys.ts";
 import { MandateError, pinFor, verifyMandate, type Mandate } from "./mandate.ts";
 import { checkProblems, mintAuthorization, mintOutcome, type Authorization, type Outcome, type OutcomeStatus, type Receipt } from "./receipts.ts";
@@ -27,6 +27,8 @@ export type HarnessOptions = {
   revocations: RevocationSource;
   now?: () => Date;
   postconditions?: Record<string, Postcondition[]>;
+  /** For tools with requires_claims: how presented claims are verified. Without it such tools are always refused. */
+  claims?: ClaimContext;
 };
 
 export type HaltState = HaltReason | "EVIDENCE_LOST";
@@ -96,6 +98,7 @@ export class Harness {
   readonly #revocations: RevocationSource;
   readonly #now: () => Date;
   readonly #post: Record<string, Postcondition[]>;
+  readonly #claims: ClaimContext | null;
   readonly #used = new Set<string>();
   readonly #chain: Receipt[] = [];
   #head = GENESIS;
@@ -119,6 +122,7 @@ export class Harness {
     this.#revocations = o.revocations;
     this.#now = o.now ?? (() => new Date());
     this.#post = { ...(o.postconditions ?? {}) };
+    this.#claims = o.claims ?? null;
   }
 
   /** Why the run stopped, or null while it runs. */
@@ -133,11 +137,17 @@ export class Harness {
     return structuredClone(this.#chain);
   }
 
-  async call(action: Action, execute: Executor, opts: { approval?: Approval } = {}): Promise<CallResult> {
+  async call(action: Action, execute: Executor, opts: { approval?: Approval; claims?: unknown[] } = {}): Promise<CallResult> {
     if (this.#halted) throw this.#stopped();
     const recorded = recordable(action);
     const approval = opts.approval === undefined ? null : recordable(opts.approval);
-    const auth = await this.#exclusive(() => this.#authorize(recorded, approval));
+    let claims: unknown = null;
+    try {
+      claims = opts.claims === undefined ? null : normalized(opts.claims); // claims may exceed an action's size limit
+    } catch {
+      claims = null;
+    }
+    const auth = await this.#exclusive(() => this.#authorize(recorded, approval, claims));
     if (auth.result === "FAIL") {
       if (auth.halt) throw new RunHalted(auth.halt, auth, `run halted (${auth.halt}): ${refusal(auth)}`);
       return { ok: false, error: refusal(auth), authorization: auth, outcome: null, halted: false };
@@ -181,11 +191,11 @@ export class Harness {
     }
   }
 
-  async #authorize(action: unknown, approval: unknown): Promise<Authorization> {
+  async #authorize(action: unknown, approval: unknown, claims: unknown): Promise<Authorization> {
     if (this.#halted) throw this.#stopped();
     const now = this.#clock();
     const revocation = await this.#readRevocation(now);
-    const d = decide({ mandate: this.mandate, action, approval, now, revocation, counters: this.#counters, used: this.#used });
+    const d = decide({ mandate: this.mandate, action, approval, now, revocation, counters: this.#counters, used: this.#used, claims, claimContext: this.#claims });
     const receipt = mintAuthorization(
       {
         mandate_id: this.mandate.mandate_id,
@@ -195,6 +205,7 @@ export class Harness {
         action,
         action_hash: d.action_hash,
         approval: d.checks.some((c) => c.code === "HUMAN_APPROVED") ? approval : null,
+        ...(d.checks.some((c) => c.code === "CLAIMS_ADMITTED") ? { claims } : {}),
         revocation,
         result: d.result,
         reason_code: d.reason_code,

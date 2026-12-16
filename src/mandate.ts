@@ -3,6 +3,7 @@ import { hashOf, HEX64, isIso } from "./canonical.ts";
 import { AGILITY_BODY_FIELDS, AGILITY_SEAL_FIELDS, agilityProblems, algFields, cosign, isPinText, parsePin, type Pin, withoutSeal } from "./agility.ts";
 import { DOMAIN, isPublicKey, isSignature, verifySignature, type Signer } from "./keys.ts";
 import { fields, int, isObj } from "./shape.ts";
+import { requirementProblems, type Requirement } from "../vendor/bloom-claim/src/bloom-claim.js";
 
 /**
  * The mandate: what a principal allows one run to do, signed by the principal. It is data, not code: the clamps
@@ -27,6 +28,12 @@ export type ToolRule = {
   cost_arg?: string;
   /** Each call needs an approval of that exact action, signed by one of the mandate's approvers. */
   requires_approval: boolean;
+  /**
+   * Claims (bloom-claim/1 Requirements) that must be admitted before the tool runs: the call presents signed claims,
+   * and the clamps admit it only when the kernel's verifier admits claims meeting every requirement. Optional; a
+   * mandate without it hashes and verifies exactly as before.
+   */
+  requires_claims?: Requirement[];
 };
 
 export type Limits = {
@@ -84,6 +91,7 @@ const MAX_APPROVERS = 16;
 const MAX_STRING = 65_536;
 const MAX_ONE_OF = 256;
 const MAX_TIMEOUT_MS = 3_600_000;
+const MAX_CLAIM_REQS = 8;
 
 function argRuleProblems(p: string[], r: unknown, path: string): void {
   if (!isObj(r)) {
@@ -125,7 +133,12 @@ function toolRuleProblems(p: string[], r: unknown, path: string): void {
     p.push(`${path}: expected a tool rule object`);
     return;
   }
-  fields(p, r, path, ["args", "max_calls", "cost_cents", "cost_arg", "requires_approval"], ["args", "max_calls", "cost_cents", "requires_approval"]);
+  fields(p, r, path, ["args", "max_calls", "cost_cents", "cost_arg", "requires_approval", "requires_claims"], ["args", "max_calls", "cost_cents", "requires_approval"]);
+  if (Object.hasOwn(r, "requires_claims")) {
+    const reqs = r.requires_claims;
+    if (!Array.isArray(reqs) || reqs.length < 1 || reqs.length > MAX_CLAIM_REQS) p.push(`${path}.requires_claims: 1 to ${MAX_CLAIM_REQS} claim requirements`);
+    else reqs.forEach((q, i) => p.push(...requirementProblems(q).map((x) => `${path}.requires_claims[${i}]: ${x}`)));
+  }
   if (Object.hasOwn(r, "max_calls") && !int(r.max_calls, 1)) p.push(`${path}.max_calls: expected a whole number of at least 1`);
   if (Object.hasOwn(r, "cost_cents") && !int(r.cost_cents, 0)) p.push(`${path}.cost_cents: expected whole cents, 0 or more`);
   if (Object.hasOwn(r, "requires_approval") && typeof r.requires_approval !== "boolean") p.push(`${path}.requires_approval: expected true or false`);

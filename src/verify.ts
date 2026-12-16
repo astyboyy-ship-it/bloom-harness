@@ -1,5 +1,5 @@
 import { canonicalize, GENESIS, hashOf } from "./canonical.ts";
-import { decide, settle, zeroCounters, type Counters, type HaltReason } from "./clamps.ts";
+import { decide, settle, zeroCounters, type ClaimContext, type Counters, type HaltReason } from "./clamps.ts";
 import { agilityProblems, parsePin, type Pin, withoutSeal } from "./agility.ts";
 import { verifySignature } from "./keys.ts";
 import { pinFor, verifyMandate, type Mandate } from "./mandate.ts";
@@ -35,6 +35,8 @@ export type VerifyInput = {
   trust: { principal: string; harness?: string; principal_pq?: string; harness_pq?: string };
   /** The principal's signed revocation notice, if the mandate was revoked. */
   revocation?: unknown;
+  /** For mandates whose tools require claims: the same registry and issuers the harness verified them with. */
+  claims?: ClaimContext;
 };
 
 const bump = (o: Record<string, number>, k: string, n = 1) => {
@@ -99,7 +101,7 @@ export function verifyRun(input: VerifyInput): Verdict {
     if (r.receipt_type === "AUTHORIZATION") {
       const a = r as Authorization;
       if (halted) failures.push(`${at}: a call was decided after the run halted (${halted})`);
-      const d = decide({ mandate: m, action: a.action, approval: a.approval, now: new Date(a.issued_at), revocation: a.revocation, counters, used });
+      const d = decide({ mandate: m, action: a.action, approval: a.approval, now: new Date(a.issued_at), revocation: a.revocation, counters, used, claims: a.claims ?? null, claimContext: input.claims ?? null });
       const recorded = { result: a.result, reason_code: a.reason_code, checks: a.checks, cost_cents: a.cost_cents, counters: a.counters, halt: a.halt, action_hash: a.action_hash };
       const recomputed = { result: d.result, reason_code: d.reason_code, checks: d.checks, cost_cents: d.cost_cents, counters: d.counters, halt: d.halt, action_hash: d.action_hash };
       if (canonicalize(recorded) !== canonicalize(recomputed)) {
@@ -107,6 +109,7 @@ export function verifyRun(input: VerifyInput): Verdict {
         failures.push(`${at}: the recorded decision does not follow from the mandate (${differ.join(", ")} differ; the mandate gives ${d.result} ${d.reason_code})`);
       }
       if (a.approval !== null && !d.checks.some((c) => c.code === "HUMAN_APPROVED")) failures.push(`${at}: carries an approval the decision does not read`);
+      if (Object.hasOwn(a, "claims") !== d.checks.some((c) => c.code === "CLAIMS_ADMITTED")) failures.push(`${at}: ${Object.hasOwn(a, "claims") ? "carries claims the decision does not read" : "omits the claims its decision read"}`);
       if (revokedAt !== null && a.result === "PASS" && t >= revokedAt) failures.push(`${at}: permitted a call at ${a.issued_at}, after the principal revoked the mandate`);
       // Replay what the harness recorded, so one wrong receipt is reported once, not again in every later one.
       counters = structuredClone(a.counters);

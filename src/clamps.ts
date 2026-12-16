@@ -3,6 +3,7 @@ import { approvalProblems } from "./approval.ts";
 import { byteLength } from "./canonical.ts";
 import type { ArgRule, Mandate, ToolRule } from "./mandate.ts";
 import { byKey } from "./shape.ts";
+import { meetsRequirements, verifyClaim, type CheckerEntry, type Requirement } from "../vendor/bloom-claim/src/bloom-claim.js";
 
 /**
  * The clamps: one pure function from (mandate, action, approval, time, revocation read, run counters) to a
@@ -29,6 +30,7 @@ export const REASONS = [
   "APPROVAL_REQUIRED",
   "APPROVAL_INVALID",
   "HUMAN_DECLINED",
+  "CLAIM_MISSING",
 ] as const;
 export type ReasonCode = (typeof REASONS)[number];
 
@@ -75,7 +77,33 @@ export type DecideInput = {
   counters: Counters;
   /** action_ids already permitted under this mandate. */
   used: ReadonlySet<string>;
+  /** The claims presented with the call, as recorded, or null. Read only for tools with requires_claims. */
+  claims?: unknown;
+  /** The registry and issuers claims are verified against. The harness and the verifier must be given the same. */
+  claimContext?: ClaimContext | null;
 };
+
+/** How presented claims are verified: the kernel's checker registry, the trusted issuers, and the checkers' context. */
+export type ClaimContext = { checkers: Map<string, CheckerEntry>; trustedIssuers: string[]; context?: Record<string, unknown> };
+
+/**
+ * Whether the presented claims meet the tool's requirements. Each claim is verified by the kernel (seal, trusted
+ * issuer, its checker re-run offline); only ADMITTED ones count. Pure: the verifier gets the same answer later.
+ */
+function claimsCheck(reqs: Requirement[], claims: unknown, ctx: ClaimContext | null | undefined, now: Date): Check {
+  const code = "CLAIMS_ADMITTED";
+  const fail = (detail: string): Check => ({ code, pass: false, blocking: true, reason: "CLAIM_MISSING", detail });
+  if (!ctx) return fail("no claim checkers are configured, so no claim can be admitted");
+  if (!Array.isArray(claims) || claims.length === 0) return fail(`this tool needs admitted claims: ${reqs.map((r) => r.predicate).join(", ")}`);
+  try {
+    const verified = claims.map((c) => ({ claim: c, status: verifyClaim(c, { checkers: ctx.checkers, trustedIssuers: ctx.trustedIssuers, context: ctx.context ?? {} }).status }));
+    const r = meetsRequirements(reqs, verified as Parameters<typeof meetsRequirements>[1], { now: now.toISOString() });
+    if (!r.ok) return fail(r.missing.map((x) => `${x.requirement.predicate}: ${x.reason}`).join("; "));
+    return { code, pass: true, blocking: true, reason: "CLAIM_MISSING", detail: `admitted: ${r.used.map((h) => h.slice(0, 12)).join(", ")}` };
+  } catch {
+    return fail("the claims could not be verified");
+  }
+}
 
 export const zeroCounters = (): Counters => ({ calls: 0, spend_cents: 0, refusals: 0, failures: 0, tool_calls: {} });
 
@@ -168,6 +196,7 @@ export function decide(i: DecideInput): Decision {
         if (!Number.isSafeInteger(cost)) cost = 0;
       }
       if (rule.requires_approval) checks.push(approvalCheck(i.approval, m, action_hash, i.now));
+      if (rule.requires_claims) checks.push(claimsCheck(rule.requires_claims, i.claims ?? null, i.claimContext, i.now));
     }
   }
 

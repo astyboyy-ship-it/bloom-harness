@@ -27,6 +27,8 @@ export type AuthorizationBody = {
   action_hash: string | null;
   /** The approval the decision read (tools that require one), or null. */
   approval: unknown;
+  /** The claims the decision read (tools with requires_claims), as presented. Absent for every other tool. */
+  claims?: unknown;
   revocation: Revocation;
   result: "PASS" | "FAIL";
   reason_code: ReasonCode;
@@ -121,8 +123,9 @@ export function receiptProblems(r: unknown, sealed = true): string[] {
   const seal = sealed ? SEAL : [];
   const optional = [...AGILITY_BODY_FIELDS, ...(sealed ? AGILITY_SEAL_FIELDS : [])];
   if (r.receipt_type === "AUTHORIZATION") {
-    fields(p, r, "receipt", [...AUTH_FIELDS, ...seal, ...optional], [...AUTH_FIELDS, ...seal]);
+    fields(p, r, "receipt", [...AUTH_FIELDS, "claims", ...seal, ...optional], [...AUTH_FIELDS, ...seal]);
     common(p, r);
+    if (Object.hasOwn(r, "claims") && !Array.isArray(r.claims) && r.claims !== null) p.push("claims: expected a list or null");
     if (r.action_hash !== null && (typeof r.action_hash !== "string" || !HEX64.test(r.action_hash))) p.push("action_hash: expected 64 hex characters or null");
     if (r.approval !== null && !isObj(r.approval)) p.push("approval: expected an object or null");
     const rv = r.revocation;

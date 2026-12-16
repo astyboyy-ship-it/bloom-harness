@@ -362,6 +362,24 @@ a `BLOOM_HARNESS_COMPANY_REVOCATION` under the existing revocation domain. It na
 
 A notice cannot be taken back: a company that resumes signs new mandates and leases with a new key.
 
+### Mandates citing claims
+
+A mandate's tool rule may list `requires_claims`: 1 to 8 kernel `Requirement`s (`predicate`, optional `value`,
+`subject`, `max_age_s`). The tool runs only when the call is given claims that the kernel admits and that meet
+every requirement at the call's time:
+
+```ts
+const h = new Harness(mandate, harnessSigner, { claims: { checkers: registry(CONDUCT_CHECKER), trustedIssuers: [vendorKey] } });
+await h.call({ action_id: "p1", tool: "vendor.pay", args: { amount_cents: 500 } }, exec, { claims: [conductClaim] });
+```
+
+Each claim is re-checked with `verifyClaim` (its checker re-runs on its embedded inputs) and must come from a
+trusted issuer; otherwise the call is refused with `CLAIM_MISSING`. With no claim registry configured, such a tool
+is always refused. The authorization receipt keeps the claims the decision read, so `verifyRun`, given the same
+`claims` context, recomputes the decision; a receipt that swaps or drops a claim and re-signs is caught. Tools
+without `requires_claims` are unchanged and record no claims. Requirements are checked by the kernel's
+`meetsRequirements`; a claim's own freshness is judged at the call's time, not at verification time.
+
 ### MCP gateway mode
 
 For hosts without a pre-tool hook, the MCP client starts the gateway instead of the server:

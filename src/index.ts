@@ -2,7 +2,7 @@ export { actionHash, MAX_ACTION_BYTES, type Action } from "./action.ts";
 export { guardTools, type GuardOptions, type ToolLike } from "./adapter.ts";
 export { approvalProblems, approve, type Approval } from "./approval.ts";
 export { canonicalize, GENESIS, hashOf } from "./canonical.ts";
-export { decide, HALTS, REASONS, settle, zeroCounters, type Check, type Counters, type Decision, type HaltReason, type ReasonCode, type Revocation } from "./clamps.ts";
+export { decide, HALTS, REASONS, settle, zeroCounters, type Check, type ClaimContext, type Counters, type Decision, type HaltReason, type ReasonCode, type Revocation } from "./clamps.ts";
 export { Harness, RunHalted, type CallResult, type Executor, type HaltState, type HarnessOptions, type Postcondition, type ToolOutcome } from "./harness.ts";
 export { agilityProblems, checkerOf, cosignerFromPem, KNOWN_ALGS, newCosigner, PRIMARY_ALG, runtimeSupports, type Cosigner } from "./agility.ts";
 export { DOMAIN, generateSigner, signerFromSeed, verifySignature, withCosigner, type Signer } from "./keys.ts";
