@@ -1,7 +1,8 @@
 import { actionHash, type Action } from "./action.ts";
-import { hashOf, HEX64, isIso, without } from "./canonical.ts";
+import { hashOf, HEX64, isIso } from "./canonical.ts";
+import { AGILITY_BODY_FIELDS, AGILITY_SEAL_FIELDS, agilityProblems, algFields, cosign, withoutSeal } from "./agility.ts";
 import { DOMAIN, isPublicKey, verifySignature, type Signer } from "./keys.ts";
-import type { Mandate } from "./mandate.ts";
+import { pinFor, type Mandate } from "./mandate.ts";
 import { fields, isObj } from "./shape.ts";
 
 /**
@@ -17,8 +18,10 @@ export type ApprovalBody = {
   approver: string;
   decision: "APPROVE" | "DECLINE";
   issued_at: string;
+  algs?: string[];
+  cosigner_keys?: string[];
 };
-export type Approval = ApprovalBody & { approval_hash: string; approver_signature: string };
+export type Approval = ApprovalBody & { approval_hash: string; approver_signature: string; cosignatures?: string[] };
 
 const FIELDS = ["approval_type", "version", "mandate_hash", "action_hash", "approver", "decision", "issued_at", "approval_hash", "approver_signature"];
 
@@ -31,9 +34,10 @@ export function approve(mandate: Mandate, action: Action, approver: Signer, deci
     approver: approver.publicKey,
     decision,
     issued_at: at.toISOString(),
+    ...algFields(approver),
   };
   const approval_hash = hashOf(body);
-  return { ...body, approval_hash, approver_signature: approver.sign(DOMAIN.approval, approval_hash) };
+  return { ...body, approval_hash, approver_signature: approver.sign(DOMAIN.approval, approval_hash), ...cosign(approver, DOMAIN.approval, approval_hash) };
 }
 
 /**
@@ -43,7 +47,7 @@ export function approve(mandate: Mandate, action: Action, approver: Signer, deci
 export function approvalProblems(a: unknown, mandate: Mandate, action_hash: string, now: Date): string[] {
   if (!isObj(a)) return ["the approval is not an object"];
   const p: string[] = [];
-  fields(p, a, "approval", FIELDS);
+  fields(p, a, "approval", [...FIELDS, ...AGILITY_BODY_FIELDS, ...AGILITY_SEAL_FIELDS], FIELDS);
   if (a.approval_type !== "BLOOM_HARNESS_APPROVAL" || a.version !== 1) p.push("it is not a version 1 approval");
   if (a.decision !== "APPROVE" && a.decision !== "DECLINE") p.push("decision: expected APPROVE or DECLINE");
   if (!isIso(a.issued_at)) p.push("issued_at: expected an ISO time");
@@ -52,12 +56,13 @@ export function approvalProblems(a: unknown, mandate: Mandate, action_hash: stri
   if (p.length) return p;
   let hash = "";
   try {
-    hash = hashOf(without(a, "approval_hash", "approver_signature"));
+    hash = hashOf(withoutSeal(a, "approval_hash", "approver_signature"));
   } catch {
     return ["the approval is not plain JSON"];
   }
   if (hash !== a.approval_hash) p.push("approval_hash does not match the approval");
   else if (!verifySignature(a.approver, DOMAIN.approval, hash, a.approver_signature)) p.push("the approver's signature does not verify");
+  else p.push(...agilityProblems(a, DOMAIN.approval, hash, "optional", typeof a.approver === "string" ? pinFor(mandate, a.approver) : null));
   if (!mandate.approvers.includes(a.approver as string)) p.push("the approver is not one of the mandate's approvers");
   if (a.mandate_hash !== mandate.mandate_hash) p.push("it approves an action under another mandate");
   if (a.action_hash !== action_hash) p.push("it approves a different action (the action_hash does not match)");

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { runtimeSupports } from "../src/agility.ts";
 import { hashOf } from "../src/canonical.ts";
 import { DOMAIN, signerFromPem } from "../src/keys.ts";
 import { replay, type ActionRecord, type CloseRecord, type TraceRecord } from "../src/runtime/decide.ts";
@@ -444,4 +445,46 @@ test("run: on POSIX, what the agent left running is stopped when the session clo
   assert.equal(r.status, 0, r.stderr);
   await new Promise((res) => setTimeout(res, 2500));
   assert.equal(existsSync(join(ws, "late.txt")), false);
+});
+
+test("keygen --pq, packet --pq-key and verify --trust-pq: a second, post-quantum signature pinned to the signer", () => {
+  const pq = cli(["keygen", "--out", join(keyDir, "pq.pem"), "--pq", "ML-DSA-65"], keyDir);
+  if (!runtimeSupports("ML-DSA-65")) {
+    assert.equal(pq.status, 2);
+    assert.match(pq.stderr, /cannot make ML-DSA-65 keys.*nothing was written/);
+    assert.equal(existsSync(join(keyDir, "pq.pem")), false, "the Ed25519 key is not written either");
+    return;
+  }
+  assert.equal(pq.status, 0, pq.stderr);
+  const lines = pq.stdout.trim().split("\n");
+  const pin = (lines.at(-1) as string).trim();
+  const pub = (lines[2] as string).trim();
+  assert.match(pin, /^ML-DSA-65:[A-Za-z0-9_-]+$/);
+  assert.ok(existsSync(join(keyDir, "pq.pq.pem")));
+  const { ws } = session(mixed);
+  const out = join(ws, "..", `${ws.split(/[\\/]/).at(-1)}-pqpacket`);
+  assert.equal(cli(["packet", "--key", join(keyDir, "pq.pem"), "--pq-key", join(keyDir, "pq.pq.pem"), "--out", out], ws).status, 1, "BLOCKED exits 1");
+  const proof = join(out, "harness-proof.json");
+  assert.deepEqual(JSON.parse(readFileSync(proof, "utf8")).algs, ["Ed25519", "ML-DSA-65"]);
+  assert.equal(cli(["verify", proof, "--trust", pub, "--trust-pq", pin], ws).status, 0);
+  const other = cli(["keygen", "--out", join(keyDir, "pq2.pem"), "--pq", "ML-DSA-65"], keyDir);
+  const wrong = cli(["verify", proof, "--trust", pub, "--trust-pq", (other.stdout.trim().split("\n").at(-1) as string).trim()], ws);
+  assert.equal(wrong.status, 1);
+  assert.match(wrong.stdout, /not the ML-DSA-65 key pinned for this signer/);
+  const plain = join(ws, "..", `${ws.split(/[\\/]/).at(-1)}-plainpacket`);
+  cli(["packet", "--key", join(keyDir, "pq.pem"), "--out", plain], ws);
+  assert.match(cli(["verify", join(plain, "harness-proof.json"), "--trust", pub, "--trust-pq", pin], ws).stdout, /refused as a downgrade/);
+  assert.equal(cli(["verify", proof, "--trust", pub, "--trust-pq", "nonsense"], ws).status, 2);
+  assert.match(cli(["packet", "--key", join(keyDir, "pq.pem"), "--pq-key", join(keyDir, "pq.pem"), "--out", plain], ws).stderr, /--pq-key: the key file holds a ed25519 key/);
+});
+
+test("run --boundary-trust-pq: a Boundary proof from a pinned signer must carry that post-quantum signature", () => {
+  const p = policyOf();
+  const ws = workspace(p);
+  writeFileSync(join(ws, "boundary-proof.json"), JSON.stringify(boundaryProof(p, KEY.file)));
+  const fake = `ML-DSA-65:${Buffer.alloc(64, 7).toString("base64url")}`;
+  const r = cli(["run", "--boundary-proof", "boundary-proof.json", "--boundary-trust", KEY.pub, "--boundary-trust-pq", fake, "--", process.execPath, "-e", ""], ws);
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /refused as a downgrade/);
+  assert.equal(cli(["run", "--boundary-proof", "boundary-proof.json", "--boundary-trust", KEY.pub, "--boundary-trust-pq", "nonsense", "--", process.execPath, "-e", ""], ws).status, 2);
 });

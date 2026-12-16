@@ -1,5 +1,6 @@
 import { ID, MAX_ACTION_BYTES, TOOL_NAME } from "./action.ts";
-import { hashOf, HEX64, isIso, without } from "./canonical.ts";
+import { hashOf, HEX64, isIso } from "./canonical.ts";
+import { AGILITY_BODY_FIELDS, AGILITY_SEAL_FIELDS, agilityProblems, algFields, cosign, isPinText, parsePin, type Pin, withoutSeal } from "./agility.ts";
 import { DOMAIN, isPublicKey, isSignature, verifySignature, type Signer } from "./keys.ts";
 import { fields, int, isObj } from "./shape.ts";
 
@@ -53,9 +54,15 @@ export type MandateTerms = {
   expires_at: string;
   tools: Record<string, ToolRule>;
   limits: Limits;
+  /**
+   * Optional: the post-quantum key ("ALG:spki-base64url") each signer named here also signs with, keyed by its
+   * Ed25519 key (the principal, the harness or an approver). A pinned signer's receipts, approvals and notices
+   * must carry that exact second signature; an Ed25519-only one is refused as a downgrade.
+   */
+  cosigner_pins?: Record<string, string>;
 };
-export type MandateBody = MandateTerms & { mandate_type: "BLOOM_HARNESS_MANDATE"; version: 1; principal: string };
-export type Mandate = MandateBody & { mandate_hash: string; principal_signature: string };
+export type MandateBody = MandateTerms & { mandate_type: "BLOOM_HARNESS_MANDATE"; version: 1; principal: string; algs?: string[]; cosigner_keys?: string[] };
+export type Mandate = MandateBody & { mandate_hash: string; principal_signature: string; cosignatures?: string[] };
 
 export class MandateError extends Error {
   readonly code = "INVALID_MANDATE";
@@ -144,7 +151,16 @@ export function mandateProblems(m: unknown, sealed = false): string[] {
   if (!isObj(m)) return ["mandate: expected an object"];
   const p: string[] = [];
   const keys = sealed ? [...BODY, ...SEAL] : BODY;
-  fields(p, m, "mandate", keys, keys);
+  fields(p, m, "mandate", [...keys, "cosigner_pins", ...AGILITY_BODY_FIELDS, ...(sealed ? AGILITY_SEAL_FIELDS : [])], keys);
+  if (Object.hasOwn(m, "cosigner_pins")) {
+    const pins = m.cosigner_pins;
+    if (!isObj(pins)) p.push("mandate.cosigner_pins: expected an object of Ed25519 key -> ALG:public-key");
+    else
+      for (const [k, v] of Object.entries(pins)) {
+        if (k !== m.principal && k !== m.harness && !(Array.isArray(m.approvers) && m.approvers.includes(k))) p.push("mandate.cosigner_pins: pins a key that is not the principal, the harness or an approver");
+        if (!isPinText(v)) p.push("mandate.cosigner_pins: expected ALG:public-key with a known post-quantum algorithm");
+      }
+  }
   const has = (k: string) => Object.hasOwn(m, k);
   if (has("mandate_type") && m.mandate_type !== "BLOOM_HARNESS_MANDATE") p.push('mandate.mandate_type: expected "BLOOM_HARNESS_MANDATE"');
   if (has("version") && m.version !== 1) p.push("mandate.version: expected 1");
@@ -193,21 +209,45 @@ export function mandateProblems(m: unknown, sealed = false): string[] {
 
 /** Validates the terms and signs them as the principal. Throws MandateError listing every problem. */
 export function issueMandate(terms: MandateTerms, principal: Signer): Mandate {
-  const body = { ...structuredClone(terms), mandate_type: "BLOOM_HARNESS_MANDATE", version: 1, principal: principal.publicKey } as MandateBody;
+  const own = terms.cosigner_pins?.[principal.publicKey];
+  if (own !== undefined && (!principal.cosigner || own !== `${principal.cosigner.alg}:${principal.cosigner.publicKey}`))
+    throw new MandateError(["mandate.cosigner_pins: pins the principal's post-quantum key, but the principal is not signing with that key"]);
+  const body = { ...structuredClone(terms), mandate_type: "BLOOM_HARNESS_MANDATE", version: 1, principal: principal.publicKey, ...algFields(principal) } as MandateBody;
   const problems = mandateProblems(body);
   if (problems.length) throw new MandateError(problems);
   const mandate_hash = hashOf(body);
-  return { ...body, mandate_hash, principal_signature: principal.sign(DOMAIN.mandate, mandate_hash) };
+  return { ...body, mandate_hash, principal_signature: principal.sign(DOMAIN.mandate, mandate_hash), ...cosign(principal, DOMAIN.mandate, mandate_hash) };
 }
 
-/** Problems with a signed mandate: shape, hash, the principal's signature, and the principal against the pinned key. */
-export function verifyMandate(m: unknown, trust: { principal: string }): string[] {
+/** The post-quantum pin the mandate states for `key`, or null. */
+export const pinFor = (m: Mandate, key: string): Pin | null => {
+  const t = m.cosigner_pins?.[key];
+  return typeof t === "string" && isPinText(t) ? parsePin(t) : null;
+};
+
+/**
+ * Problems with a signed mandate: shape, hash, the principal's signature, and the principal against the pinned key.
+ * `principal_pq` pins the principal's post-quantum key out of band ("ALG:key"); a pin for the principal inside the
+ * mandate binds the mandate's own cosignature too.
+ */
+export function verifyMandate(m: unknown, trust: { principal: string; principal_pq?: string }): string[] {
   const shape = mandateProblems(m, true);
   if (shape.length) return shape;
   const mm = m as Mandate;
   const p: string[] = [];
-  if (hashOf(without(mm, "mandate_hash", "principal_signature")) !== mm.mandate_hash) p.push("mandate.hash: mandate_hash does not match the mandate's terms");
+  if (hashOf(withoutSeal(mm, "mandate_hash", "principal_signature")) !== mm.mandate_hash) p.push("mandate.hash: mandate_hash does not match the mandate's terms");
   else if (!verifySignature(mm.principal, DOMAIN.mandate, mm.mandate_hash, mm.principal_signature)) p.push("mandate.signature: the principal's signature does not verify");
+  else {
+    let pin: Pin | null = null;
+    try {
+      pin = trust.principal_pq !== undefined ? parsePin(trust.principal_pq) : pinFor(mm, mm.principal);
+    } catch (e) {
+      p.push(`mandate.trust: ${(e as Error).message}`);
+    }
+    const inner = pinFor(mm, mm.principal);
+    if (pin && inner && (inner.alg !== pin.alg || inner.publicKey !== pin.publicKey)) p.push("mandate.cosigner_pins: the principal's pin differs from the pinned one");
+    p.push(...agilityProblems(mm, DOMAIN.mandate, mm.mandate_hash, "optional", pin).map((x) => `mandate.${x}`));
+  }
   if (mm.principal !== trust.principal) p.push("mandate.untrusted_principal: signed by a key that is not the pinned principal");
   return p;
 }

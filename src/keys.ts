@@ -1,4 +1,5 @@
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify, type KeyObject } from "node:crypto";
+import type { Cosigner } from "./agility.ts";
 
 /**
  * Ed25519 keys and signatures, in the form bloom-exchange's certificates use: a party is its raw public key in
@@ -32,7 +33,12 @@ export type Signer = {
   readonly publicKey: string;
   /** Signs `domain + "\n" + hash`. */
   sign(domain: Domain, hash: string): string;
+  /** An optional second, post-quantum signer (agility.ts): its signature rides beside the Ed25519 one. */
+  readonly cosigner?: Cosigner;
 };
+
+/** The same Ed25519 signer, plus a post-quantum cosigner whose signature every sealed object will also carry. */
+export const withCosigner = (signer: Signer, cosigner: Cosigner): Signer => ({ publicKey: signer.publicKey, sign: (d, h) => signer.sign(d, h), cosigner });
 
 // PKCS#8 DER prefix of an Ed25519 private key; the 32-byte seed follows it.
 const PKCS8_ED25519 = Buffer.from("302e020100300506032b657004220420", "hex");
