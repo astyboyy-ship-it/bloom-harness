@@ -40,6 +40,9 @@ Options for run:
   --boundary-proof <file>    bind to a signed bloom-boundary proof: it must name this exact policy and record PASS
   --boundary-trust <key>     the Ed25519 public key that proof must be signed by
   --boundary-trust-pq <ALG:key>  that signer's pinned post-quantum key (the proof must carry its cosignature)
+  --lease <file>             run under a signed bloom-boundary lease: every call is checked against it too
+                             (OUTSIDE_LEASE, LEASE_EXPIRED, LEASE_NOT_YET_VALID; no approval lifts them)
+  --lease-trust <key>        the Ed25519 public key that lease must be signed by
   --session <dir>            inside the workspace (default ./.bloom-harness/session); must be new or empty
   --max-calls <n> (200)   --max-cost <units> (500)   --max-wall <90s|30m|2h> (30m)
   --max-repeats <n> (5)   --max-blocks <n> (5): blocked calls in a row that open the circuit

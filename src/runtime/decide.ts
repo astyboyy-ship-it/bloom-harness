@@ -1,6 +1,7 @@
 import { canonicalize, GENESIS, HEX64, hashOf, isIso, without } from "../canonical.ts";
 import { FACTS, type RuntimeAction } from "./classify.ts";
 import { countOutcomes, FINAL, STATUS_FOR, type OutcomeCounts, type OutcomeEvent, type OutcomeStatus } from "./outcomes.ts";
+import { LEASE_TEXT, leaseCode, leaseProblems, type Lease } from "./lease.ts";
 import { CAPS, hostTrusted, isLoopback, parsePolicy, policyDigest, type BoundaryBinding, type Cap, type Policy } from "./policy.ts";
 
 /**
@@ -37,6 +38,7 @@ export const CODE_TEXT: Record<string, string> = {
   CIRCUIT_OPEN: "too many blocked calls in a row",
   INPUT_ERROR: "the hook input could not be read",
   POLICY_ERROR: "the policy could not be loaded, or is not the one the session is bound to",
+  ...LEASE_TEXT,
 };
 
 export type Budgets = {
@@ -79,6 +81,8 @@ export type StartRecord = Base & {
   budgets: Budgets;
   /** Set by sessions from 0.3.0 on: allowed calls get outcome records. Absent in older traces, which verify as before. */
   outcomes?: true;
+  /** The signed Boundary lease the session runs under (`run --lease`), checked on every call. Absent otherwise. */
+  lease?: Lease;
 };
 export type PolicyRecord = Base & { kind: "policy"; digest: string; content: Policy };
 /** `call_ref`, in sessions that record outcomes: the digest of Claude Code's tool_use_id, or null when there was none. */
@@ -101,6 +105,7 @@ export type State = {
   budgets: Budgets;
   policy: Policy;
   boundary: BoundaryBinding | null;
+  lease: Lease | null;
   policies: string[];
   calls: number;
   cost: number;
@@ -119,7 +124,7 @@ export type State = {
 };
 
 export function initState(start: StartRecord): State {
-  return { started_at: start.at, last_at: start.at, budgets: start.budgets, policy: start.policy.content, boundary: start.policy.boundary, policies: [start.policy.digest], calls: 0, cost: 0, private: false, untrusted: false, recent: [], consecutive: 0, halted: null, actions: 0, allowed: 0, blocked: 0, approved: 0, by_code: {}, outcomes: start.outcomes === true ? { allowed: [], status: new Map() } : null };
+  return { started_at: start.at, last_at: start.at, budgets: start.budgets, policy: start.policy.content, boundary: start.policy.boundary, lease: start.lease ?? null, policies: [start.policy.digest], calls: 0, cost: 0, private: false, untrusted: false, recent: [], consecutive: 0, halted: null, actions: 0, allowed: 0, blocked: 0, approved: 0, by_code: {}, outcomes: start.outcomes === true ? { allowed: [], status: new Map() } : null };
 }
 
 const block = (code: string): Decision => ({ decision: "block", findings: [{ code }], halt: code, cost: 0 });
@@ -129,6 +134,10 @@ export function decide(s: State, a: RuntimeAction, at: string): Decision {
   if (Date.parse(at) - Date.parse(s.started_at) >= s.budgets.max_wall_ms) return block("BUDGET_WALL");
   const p = s.policy;
   const codes: string[] = [];
+  // The lease first: it is authority handed down from elsewhere, so its code is reported as its own and no policy
+  // approval can lift it (it is not in APPROVABLE).
+  const lc = s.lease ? leaseCode(s.lease, a, at) : null;
+  if (lc) codes.push(lc);
   if (a.caps.some((c) => p.deny_capabilities?.includes(c))) codes.push("DENIED_CAPABILITY");
   if (a.facts.includes("protected_path")) codes.push("PROTECTED_PATH");
   if (a.facts.includes("credential_in_input")) codes.push("CREDENTIAL_IN_INPUT");
@@ -301,6 +310,7 @@ export function replay(records: unknown[]): Replay {
       }
       if (!digestOk) b.push("policy.digest does not match policy.content");
       if (r.policy?.boundary && r.policy.boundary.policy_sha256 !== r.policy.digest) b.push("the bound Boundary proof names a different policy");
+      if (r.lease !== undefined) b.push(...leaseProblems(r.lease).map((x) => `lease: ${x}`));
       if (b.length) return problems.push(...b.map((x) => `${at}: ${x}`));
       start = r;
       s = initState(r);

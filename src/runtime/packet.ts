@@ -4,6 +4,7 @@ import { agilityProblems, type Pin } from "../agility.ts";
 import { DOMAIN, isPublicKey, isSignature, verifySignature } from "../keys.ts";
 import { parseJsonl } from "../sinks.ts";
 import { CODE_TEXT, HALTS, HARD, replay, summarize, watchBroken, type ActionRecord, type Budgets, type Replay, type Summary, type Watch } from "./decide.ts";
+import { LEASE_CODES, leaseSummary } from "./lease.ts";
 import { BOUNDARY_PROOF_SCHEMA, type BoundaryBinding } from "./policy.ts";
 import { TOOL, TRACE } from "./session.ts";
 
@@ -20,7 +21,8 @@ export type Proof = Summary & {
   tool: { name: string; version: string };
   issued_at: string;
   session: { id: string; started_at: string; closed_at: string | null; close_reason: string | null; exit_code: number | null; watch: Watch | null };
-  policy: { path: string; digests: string[]; boundary: BoundaryBinding | null };
+  /** `lease` only in sessions run under a Boundary lease, so older proofs compare unchanged. */
+  policy: { path: string; digests: string[]; boundary: BoundaryBinding | null; lease?: ReturnType<typeof leaseSummary> };
   budgets: Budgets;
   trace: { file: typeof TRACE; records: number; head: string };
   artifacts: { path: string; sha256: string }[];
@@ -46,7 +48,7 @@ export function facts(rp: Replay): Omit<ProofBody, "schema" | "tool" | "issued_a
   const sum: Summary = close ? { verdict: close.verdict, usage: close.usage, counts: close.counts, ...(close.outcomes ? { outcomes: close.outcomes } : {}) } : summarize(st, false);
   return {
     session: { id: start.session_id, started_at: start.at, closed_at: close?.at ?? null, close_reason: close?.reason ?? null, exit_code: close?.exit_code ?? null, watch: close?.watch ?? null },
-    policy: { path: start.policy.path, digests: st.policies, boundary: start.policy.boundary },
+    policy: { path: start.policy.path, digests: st.policies, boundary: start.policy.boundary, ...(start.lease ? { lease: leaseSummary(start.lease) } : {}) },
     budgets: start.budgets,
     ...sum,
   };
@@ -82,6 +84,7 @@ export function renderPacket(p: ProofBody, actions: ActionRecord[]): string {
     `| Blocked calls in a row (circuit) | - | ${p.budgets.max_consecutive_blocks} |`,
     "",
     `Policy \`${p.policy.path}\`, digest \`${p.policy.digests[0]}\`${p.policy.digests.length > 1 ? `, changed ${p.policy.digests.length - 1} time(s) during the session (each version is in the trace)` : ""}.`,
+    ...(p.policy.lease ? [`Run under the Boundary lease \`${p.policy.lease.lease_id}\` (digest \`${p.policy.lease.digest}\`, signed by \`${p.policy.lease.signer}\`, in force ${p.policy.lease.not_before} to ${p.policy.lease.not_after}, tools: ${p.policy.lease.tools.join(", ") || "none"}): every call was checked against it too, and its blocks carry its own codes.`] : []),
     p.policy.boundary ? `Bound to the Boundary proof \`${p.policy.boundary.digest}\` (posture PASS, issued ${p.policy.boundary.issued_at}, signed by \`${p.policy.boundary.signer}\`): this run enforced the policy that proof signed.` : "Not bound to a Boundary proof.",
     "",
     watchLine(p.session.watch),
@@ -95,7 +98,7 @@ export function renderPacket(p: ProofBody, actions: ActionRecord[]): string {
   const codes = Object.keys(p.counts.by_code).sort();
   if (codes.length) {
     L.push("| Code | Blocked | Why | Approvable |", "|---|---|---|---|");
-    for (const c of codes) L.push(`| ${c} | ${p.counts.by_code[c]} | ${CODE_TEXT[c] ?? ""} | ${(HARD as readonly string[]).includes(c) || (HALTS as readonly string[]).includes(c) ? "no" : c.endsWith("_ERROR") ? "-" : "yes, per call"} |`);
+    for (const c of codes) L.push(`| ${c} | ${p.counts.by_code[c]} | ${CODE_TEXT[c] ?? ""} | ${(HARD as readonly string[]).includes(c) || (HALTS as readonly string[]).includes(c) || (LEASE_CODES as readonly string[]).includes(c) ? "no" : c.endsWith("_ERROR") ? "-" : "yes, per call"} |`);
     L.push("");
   }
   const blocked = actions.filter((a) => a.decision === "block");

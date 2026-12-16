@@ -13,6 +13,7 @@ import { callRef, FINAL, OUTCOME_EVENTS, outcomeText } from "./outcomes.ts";
 import { assertClean, LeakBlocked, redactor } from "./firewall.ts";
 import { facts, PACKET_MD, PROOF_SCHEMA, renderPacket, verifyHarnessProof, type Proof, type ProofBody } from "./packet.ts";
 import { bindBoundaryProof, DRIFT_HINT, PolicyError, policyDigest, policyFromText, type BoundaryBinding } from "./policy.ts";
+import { bindLeaseProblems, type Lease } from "./lease.ts";
 import { appendRecord, chain, lineOf, readLayout, readTrace, SESSION_ENV, SessionError, TOOL, TRACE, withLock } from "./session.ts";
 import { changedPaths, snapshot, TraceWitness, WATCHED } from "./watch.ts";
 
@@ -97,7 +98,7 @@ export async function runtimeMain(argv: string[], io: RuntimeIo): Promise<number
   if (cmd === "record-outcome") return recordOutcome(rest, io);
   try {
     if (cmd === "approval") return approval(parseArgs(rest, ["--tool", "--command", "--input", "--cwd", "--policy", "--session"], ["--json"]), io);
-    if (cmd === "run") return await run(parseArgs(rest, ["--policy", "--boundary-proof", "--boundary-trust", "--boundary-trust-pq", "--session", "--max-calls", "--max-cost", "--max-wall", "--max-repeats", "--max-blocks"], ["--json"]), io);
+    if (cmd === "run") return await run(parseArgs(rest, ["--policy", "--boundary-proof", "--boundary-trust", "--boundary-trust-pq", "--lease", "--lease-trust", "--session", "--max-calls", "--max-cost", "--max-wall", "--max-repeats", "--max-blocks"], ["--json"]), io);
     if (cmd === "audit") return audit(parseArgs(rest, ["--session"], ["--json"]), io);
     if (cmd === "packet") return packet(parseArgs(rest, ["--key", "--pq-key", "--session", "--out"], ["--json"]), io);
     if (cmd === "verify") return verify(parseArgs(rest, ["--trust", "--trust-pq"], ["--json"]), io);
@@ -157,8 +158,21 @@ async function run(p: Parsed, io: RuntimeIo): Promise<number> {
   const proofFile = one(p, "--boundary-proof");
   const trust = keys(p, "--boundary-trust");
   const boundaryPins = pinFlags(p, "--boundary-trust-pq", trust, "--boundary-trust");
-  if (proofFile) boundary = bindBoundaryProof(readJson(resolve(io.cwd, proofFile), "--boundary-proof"), trust, digest, boundaryPins);
+  let proofDoc: unknown = null;
+  if (proofFile) boundary = bindBoundaryProof((proofDoc = readJson(resolve(io.cwd, proofFile), "--boundary-proof")), trust, digest, boundaryPins);
   else if (trust.length || boundaryPins.size) throw new UsageError("--boundary-trust needs --boundary-proof");
+  // A Boundary lease, checked on every call (lease.ts). Opt-in: without --lease nothing here changes.
+  let lease: Lease | null = null;
+  const leaseFile = one(p, "--lease");
+  const leaseTrust = keys(p, "--lease-trust");
+  if (leaseFile) {
+    const doc = readJson(resolve(io.cwd, leaseFile), "--lease");
+    const pd = proofDoc as { digest?: unknown; drift?: { baseline_digest?: unknown } } | null;
+    const lockDigest = pd ? String(pd.drift?.baseline_digest ?? pd.digest) : null;
+    const lp = bindLeaseProblems(doc, leaseTrust, now(), lockDigest);
+    if (lp.length) throw new PolicyError(lp, "the Boundary lease");
+    lease = doc as Lease;
+  } else if (leaseTrust.length) throw new UsageError("--lease-trust needs --lease");
 
   const budgets: Budgets = {
     ...DEFAULT_BUDGETS,
@@ -173,11 +187,11 @@ async function run(p: Parsed, io: RuntimeIo): Promise<number> {
   if (existsSync(dir) && (!statSync(dir).isDirectory() || readdirSync(dir).length)) throw new UsageError("a session already exists in that folder: packet it and remove it, or choose another --session");
 
   const policyRel = posix(relative(root, policyPath));
-  const start = chain(null, { kind: "start" as const, at: now(), session_id: randomBytes(8).toString("hex"), tool: { ...TOOL }, root: posix(relative(dir, root)), policy: { path: policyRel, digest, content: policy, boundary }, budgets, outcomes: true as const });
+  const start = chain(null, { kind: "start" as const, at: now(), session_id: randomBytes(8).toString("hex"), tool: { ...TOOL }, root: posix(relative(dir, root)), policy: { path: policyRel, digest, content: policy, boundary }, budgets, outcomes: true as const, ...(lease ? { lease } : {}) });
   clean(machine, [{ path: TRACE, content: lineOf(start as TraceRecord) }]);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, TRACE), lineOf(start as TraceRecord));
-  io.stderr(`bloom-harness: session ${start.session_id} started under ${policyRel}${boundary ? " (bound to the Boundary proof)" : ""}; the agent's hooks find it through ${SESSION_ENV}\n`);
+  io.stderr(`bloom-harness: session ${start.session_id} started under ${policyRel}${boundary ? " (bound to the Boundary proof)" : ""}${lease ? ` and the Boundary lease ${lease.lease_id}` : ""}; the agent's hooks find it through ${SESSION_ENV}\n`);
 
   // The watch: the boundary's own configuration as it was before the agent started, and the trace as it grows.
   const before = snapshot(root);
