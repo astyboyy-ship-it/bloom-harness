@@ -345,6 +345,23 @@ recomputed from the policy and the lease), `session.closed`, `budget.not_spent`,
 packet over budget gives `HELD:budget.not_spent`; a claim that says ADMITTED over an altered packet is REJECTED by
 `verifyClaim`. The packet's signer must be the claim's issuer or a key in the context's `harnessTrust`.
 
+### The company-wide circuit breaker
+
+One notice stops every agent and every session under a company key: `revokeCompany(companySigner, at, reason)` signs
+a `BLOOM_HARNESS_COMPANY_REVOCATION` under the existing revocation domain. It names no mandate and no lease.
+
+- **Mandate kernel.** `companySource(mandate, read)` is a `RevocationSource` that reads a shared registry (`read`,
+  for example the lines of a JSON Lines file) before every call. A verified notice from the mandate's principal
+  halts the run with `REVOKED`; a registry that cannot be read refuses the call (`REVOCATION_UNKNOWN`). Notices from
+  other keys, or forged ones, are passed over. `verifyRun` takes the same notice as `revocation`, so a harness whose
+  registry lagged is caught offline.
+- **Runtime boundary.** `run --lease lease.json --lease-trust <key> --breaker revoked.jsonl` (the file inside the
+  workspace; link or sync the company's registry there). Before every call the hook reads it, chains each new notice
+  signed by the lease's key into the trace, and from its `revoked_at` on halts the session with `LEASE_REVOKED`.
+  An unreadable file blocks the call (`BREAKER_ERROR`). The file is a protected path. `verify` recomputes all of it.
+
+A notice cannot be taken back: a company that resumes signs new mandates and leases with a new key.
+
 ## What it is, and what it is not
 
 The harness decides whether each call may run, runs it with a timeout, and proves what was asked and what came

@@ -8,11 +8,13 @@ import { agilityProblems, algFields, checkerOf, cosign, cosignerFromPem, newCosi
 import { DOMAIN, isPublicKey, newKeyPem, signerFromPem, verifySignature, withCosigner } from "../keys.ts";
 import { approvalsFor, entryLine } from "./approvals.ts";
 import { classify, inputDigest, realish, type Payload, type RuntimeAction } from "./classify.ts";
-import { closeSummary, CODE_TEXT, DEFAULT_BUDGETS, decide, decideError, initState, replay, watchBroken, type ActionRecord, type Budgets, type Decision, type StartRecord, type State, type TraceRecord, type Watch } from "./decide.ts";
+import { applyRevocation, revocationProblem, closeSummary, CODE_TEXT, DEFAULT_BUDGETS, decide, decideError, initState, replay, watchBroken, type ActionRecord, type Budgets, type Decision, type StartRecord, type State, type TraceRecord, type Watch } from "./decide.ts";
 import { callRef, FINAL, OUTCOME_EVENTS, outcomeText } from "./outcomes.ts";
 import { assertClean, LeakBlocked, redactor } from "./firewall.ts";
 import { facts, PACKET_MD, sealProof, verifyHarnessProof, type ProofBody } from "./packet.ts";
 import { bindBoundaryProof, DRIFT_HINT, PolicyError, policyDigest, policyFromText, type BoundaryBinding } from "./policy.ts";
+import { parseJsonl } from "../sinks.ts";
+import type { CompanyNotice } from "../revocation.ts";
 import { bindLeaseProblems, type Lease } from "./lease.ts";
 import { appendRecord, chain, lineOf, readLayout, readTrace, SESSION_ENV, SessionError, TOOL, TRACE, withLock } from "./session.ts";
 import { changedPaths, snapshot, TraceWitness, WATCHED } from "./watch.ts";
@@ -98,7 +100,7 @@ export async function runtimeMain(argv: string[], io: RuntimeIo): Promise<number
   if (cmd === "record-outcome") return recordOutcome(rest, io);
   try {
     if (cmd === "approval") return approval(parseArgs(rest, ["--tool", "--command", "--input", "--cwd", "--policy", "--session"], ["--json"]), io);
-    if (cmd === "run") return await run(parseArgs(rest, ["--policy", "--boundary-proof", "--boundary-trust", "--boundary-trust-pq", "--lease", "--lease-trust", "--session", "--max-calls", "--max-cost", "--max-wall", "--max-repeats", "--max-blocks"], ["--json"]), io);
+    if (cmd === "run") return await run(parseArgs(rest, ["--policy", "--boundary-proof", "--boundary-trust", "--boundary-trust-pq", "--lease", "--lease-trust", "--breaker", "--session", "--max-calls", "--max-cost", "--max-wall", "--max-repeats", "--max-blocks"], ["--json"]), io);
     if (cmd === "audit") return audit(parseArgs(rest, ["--session"], ["--json"]), io);
     if (cmd === "packet") return packet(parseArgs(rest, ["--key", "--pq-key", "--session", "--out"], ["--json"]), io);
     if (cmd === "verify") return verify(parseArgs(rest, ["--trust", "--trust-pq"], ["--json"]), io);
@@ -173,6 +175,16 @@ async function run(p: Parsed, io: RuntimeIo): Promise<number> {
     if (lp.length) throw new PolicyError(lp, "the Boundary lease");
     lease = doc as Lease;
   } else if (leaseTrust.length) throw new UsageError("--lease-trust needs --lease");
+  // The company breaker (../revocation.ts): a JSON Lines file of company revocation notices, read before every call.
+  let breaker: string | null = null;
+  const breakerFile = one(p, "--breaker");
+  if (breakerFile) {
+    if (!lease) throw new UsageError("--breaker needs --lease: it revokes the leases its company key signed");
+    const bp = real(resolve(io.cwd, breakerFile));
+    if (!inside(root, bp) || bp === root) throw new UsageError("--breaker must be a file inside the workspace (link or sync the company's registry there)");
+    breaker = posix(relative(root, bp));
+    if (readBreaker(bp) === null) throw new UsageError("--breaker cannot be read as JSON Lines (an empty file means no revocation yet)");
+  }
 
   const budgets: Budgets = {
     ...DEFAULT_BUDGETS,
@@ -187,7 +199,7 @@ async function run(p: Parsed, io: RuntimeIo): Promise<number> {
   if (existsSync(dir) && (!statSync(dir).isDirectory() || readdirSync(dir).length)) throw new UsageError("a session already exists in that folder: packet it and remove it, or choose another --session");
 
   const policyRel = posix(relative(root, policyPath));
-  const start = chain(null, { kind: "start" as const, at: now(), session_id: randomBytes(8).toString("hex"), tool: { ...TOOL }, root: posix(relative(dir, root)), policy: { path: policyRel, digest, content: policy, boundary }, budgets, outcomes: true as const, ...(lease ? { lease } : {}) });
+  const start = chain(null, { kind: "start" as const, at: now(), session_id: randomBytes(8).toString("hex"), tool: { ...TOOL }, root: posix(relative(dir, root)), policy: { path: policyRel, digest, content: policy, boundary }, budgets, outcomes: true as const, ...(lease ? { lease } : {}), ...(breaker ? { breaker } : {}) });
   clean(machine, [{ path: TRACE, content: lineOf(start as TraceRecord) }]);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, TRACE), lineOf(start as TraceRecord));
@@ -371,9 +383,23 @@ function checkAction(argv: string[], io: RuntimeIo): number {
         const why = e instanceof PolicyError ? (e.hint ?? `${c.policyRel}: ${e.problems[0] ?? "invalid"}. Every call is blocked until it is fixed.`) : `${c.policyRel} cannot be read. Every call is blocked until it can.`;
         return record(minimal, decideError(st, "POLICY_ERROR"), why);
       }
+      // The company breaker: every new notice the lease's company key signed is chained into the trace before the
+      // decision, so replay and verify see the same revocation the hook acted on. An unreadable file blocks.
+      const breaker = rp.start?.breaker;
+      if (breaker) {
+        const notices = readBreaker(resolve(c.root, breaker));
+        if (notices === null) return record(minimal, decideError(st, "BREAKER_ERROR"), `${breaker} cannot be read as JSON Lines. Every call is blocked until it can.`);
+        for (const n of notices) {
+          if (revocationProblem(st, n)) continue; // another company's, a forgery, or one already recorded
+          const rec = chain(last, { kind: "revocation" as const, at, notice: n as CompanyNotice }) as TraceRecord;
+          appendRecord(c.dir, rec, c.machine);
+          last = rec;
+          applyRevocation(st, n as CompanyNotice);
+        }
+      }
       let action: RuntimeAction;
       try {
-        action = classify(payload, { root: c.root, protectedPaths: protectedFor(c.root, c.policyRel, c.dir), policy: st.policy, redact: c.redact });
+        action = classify(payload, { root: c.root, protectedPaths: protectedFor(c.root, c.policyRel, c.dir, breaker), policy: st.policy, redact: c.redact });
       } catch {
         return record(minimal, decideError(st, "INPUT_ERROR"), "The tool input could not be classified (it is not plain JSON, or it is nested too deep).");
       }
@@ -593,7 +619,17 @@ function recordOutcome(argv: string[], io: RuntimeIo): number {
 
 const TOOL_NAME = /^[A-Za-z0-9_.:-]{1,128}$/;
 /** The paths no tool call may write: hook settings, git state, the policy, and the session folder when there is one. */
-const protectedFor = (root: string, policyRel: string, dir: string | null): string[] => [...new Set([...PROTECTED, policyRel, ...(dir ? [`${posix(relative(root, dir))}/`] : [])])];
+const protectedFor = (root: string, policyRel: string, dir: string | null, breaker?: string): string[] => [...new Set([...PROTECTED, policyRel, ...(breaker ? [breaker] : []), ...(dir ? [`${posix(relative(root, dir))}/`] : [])])];
+
+/** The breaker file's notices, or null when it cannot be read or is not JSON Lines. */
+function readBreaker(file: string): unknown[] | null {
+  try {
+    const { values, problems } = parseJsonl(readFileSync(file, "utf8"));
+    return problems.length ? null : values;
+  } catch {
+    return null;
+  }
+}
 /** A record's time: now, but never earlier than the record before it (replay checks the order). */
 const nextAt = (records: unknown[]): string => maxIso(now(), String((records.at(-1) as TraceRecord | undefined)?.at ?? ""));
 

@@ -8,7 +8,7 @@ export { agilityProblems, checkerOf, cosignerFromPem, KNOWN_ALGS, newCosigner, P
 export { DOMAIN, generateSigner, signerFromSeed, verifySignature, withCosigner, type Signer } from "./keys.ts";
 export { issueMandate, MandateError, mandateProblems, verifyMandate, type ArgRule, type Limits, type Mandate, type MandateTerms, type ToolRule } from "./mandate.ts";
 export { receiptProblems, STATUSES, type Authorization, type Outcome, type OutcomeStatus, type Receipt } from "./receipts.ts";
-export { MemoryRevocations, noticeProblems, revokeMandate, type RevocationNotice, type RevocationSource } from "./revocation.ts";
+export { companyNoticeProblems, companyRevokedAt, companySource, MemoryRevocations, noticeProblems, revokeCompany, revokeMandate, type CompanyNotice, type RevocationNotice, type RevocationSource } from "./revocation.ts";
 export { JsonlSink, MemorySink, parseJsonl, type Sink } from "./sinks.ts";
 export { verifyRun, type Facts, type Verdict, type VerifyInput } from "./verify.ts";
 // The runtime boundary: classify a tool call, decide it against a Boundary policy and the session, replay and verify.

@@ -43,6 +43,8 @@ Options for run:
   --lease <file>             run under a signed bloom-boundary lease: every call is checked against it too
                              (OUTSIDE_LEASE, LEASE_EXPIRED, LEASE_NOT_YET_VALID; no approval lifts them)
   --lease-trust <key>        the Ed25519 public key that lease must be signed by
+  --breaker <file>           a JSON Lines file of company revocations, read before every call: a notice signed by
+                             the lease's key halts the session (LEASE_REVOKED); an unreadable file blocks
   --session <dir>            inside the workspace (default ./.bloom-harness/session); must be new or empty
   --max-calls <n> (200)   --max-cost <units> (500)   --max-wall <90s|30m|2h> (30m)
   --max-repeats <n> (5)   --max-blocks <n> (5): blocked calls in a row that open the circuit

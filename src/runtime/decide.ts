@@ -1,6 +1,7 @@
 import { canonicalize, GENESIS, HEX64, hashOf, isIso, without } from "../canonical.ts";
 import { FACTS, type RuntimeAction } from "./classify.ts";
 import { countOutcomes, FINAL, STATUS_FOR, type OutcomeCounts, type OutcomeEvent, type OutcomeStatus } from "./outcomes.ts";
+import { companyNoticeProblems, type CompanyNotice } from "../revocation.ts";
 import { LEASE_TEXT, leaseCode, leaseProblems, type Lease } from "./lease.ts";
 import { CAPS, hostTrusted, isLoopback, parsePolicy, policyDigest, type BoundaryBinding, type Cap, type Policy } from "./policy.ts";
 
@@ -17,7 +18,7 @@ export const APPROVABLE = ["EXEC_UNAPPROVED", "SECRET_ACCESS", "EGRESS_UNDECLARE
 /** End the session: every later call is blocked. */
 export const HALTS = ["BUDGET_CALLS", "BUDGET_COST", "BUDGET_WALL", "CIRCUIT_OPEN"] as const;
 /** Fail-closed errors the hook could still record: the call is blocked because it could not be decided. */
-export const ERRORS = ["INPUT_ERROR", "POLICY_ERROR"] as const;
+export const ERRORS = ["INPUT_ERROR", "POLICY_ERROR", "BREAKER_ERROR"] as const;
 
 export const CODE_TEXT: Record<string, string> = {
   DENIED_CAPABILITY: "a capability the policy's deny_capabilities never allows",
@@ -38,6 +39,7 @@ export const CODE_TEXT: Record<string, string> = {
   CIRCUIT_OPEN: "too many blocked calls in a row",
   INPUT_ERROR: "the hook input could not be read",
   POLICY_ERROR: "the policy could not be loaded, or is not the one the session is bound to",
+  BREAKER_ERROR: "the company revocation file (--breaker) could not be read",
   ...LEASE_TEXT,
 };
 
@@ -83,8 +85,12 @@ export type StartRecord = Base & {
   outcomes?: true;
   /** The signed Boundary lease the session runs under (`run --lease`), checked on every call. Absent otherwise. */
   lease?: Lease;
+  /** The company revocation file (`run --breaker`), relative to the workspace, read before every call. Needs a lease. */
+  breaker?: string;
 };
 export type PolicyRecord = Base & { kind: "policy"; digest: string; content: Policy };
+/** A company revocation notice the hook read from the breaker file, signed by the key that signed the lease. */
+export type RevocationRecord = Base & { kind: "revocation"; notice: CompanyNotice };
 /** `call_ref`, in sessions that record outcomes: the digest of Claude Code's tool_use_id, or null when there was none. */
 export type ActionRecord = Base & { kind: "action"; action: RuntimeAction; call_ref?: string | null } & Decision;
 /** What happened to an allowed call after the decision (see outcomes.ts). Never a raw output: an error is a digest. */
@@ -97,7 +103,7 @@ export const CLOSE_REASONS = ["exit", "wall_clock", "signal", "spawn_error", "ta
 export type Watch = { files: number; changed: string[]; trace: "intact" | "rewritten" };
 export type CloseRecord = Base & { kind: "close"; reason: (typeof CLOSE_REASONS)[number]; exit_code: number | null; watch: Watch } & Summary;
 export const watchBroken = (w: Watch): boolean => w.changed.length > 0 || w.trace !== "intact";
-export type TraceRecord = StartRecord | PolicyRecord | ActionRecord | OutcomeRecord | CloseRecord;
+export type TraceRecord = StartRecord | PolicyRecord | RevocationRecord | ActionRecord | OutcomeRecord | CloseRecord;
 
 export type State = {
   started_at: string;
@@ -106,6 +112,9 @@ export type State = {
   policy: Policy;
   boundary: BoundaryBinding | null;
   lease: Lease | null;
+  /** The earliest time a recorded company notice revokes the lease, and the hashes of the notices recorded. */
+  revoked_at: string | null;
+  notices: string[];
   policies: string[];
   calls: number;
   cost: number;
@@ -124,7 +133,7 @@ export type State = {
 };
 
 export function initState(start: StartRecord): State {
-  return { started_at: start.at, last_at: start.at, budgets: start.budgets, policy: start.policy.content, boundary: start.policy.boundary, lease: start.lease ?? null, policies: [start.policy.digest], calls: 0, cost: 0, private: false, untrusted: false, recent: [], consecutive: 0, halted: null, actions: 0, allowed: 0, blocked: 0, approved: 0, by_code: {}, outcomes: start.outcomes === true ? { allowed: [], status: new Map() } : null };
+  return { started_at: start.at, last_at: start.at, budgets: start.budgets, policy: start.policy.content, boundary: start.policy.boundary, lease: start.lease ?? null, revoked_at: null, notices: [], policies: [start.policy.digest], calls: 0, cost: 0, private: false, untrusted: false, recent: [], consecutive: 0, halted: null, actions: 0, allowed: 0, blocked: 0, approved: 0, by_code: {}, outcomes: start.outcomes === true ? { allowed: [], status: new Map() } : null };
 }
 
 const block = (code: string): Decision => ({ decision: "block", findings: [{ code }], halt: code, cost: 0 });
@@ -132,6 +141,8 @@ const block = (code: string): Decision => ({ decision: "block", findings: [{ cod
 export function decide(s: State, a: RuntimeAction, at: string): Decision {
   if (s.halted) return block(s.halted);
   if (Date.parse(at) - Date.parse(s.started_at) >= s.budgets.max_wall_ms) return block("BUDGET_WALL");
+  // The company breaker: from the revocation's time on, the session is over, whatever the call.
+  if (s.revoked_at !== null && Date.parse(at) >= Date.parse(s.revoked_at)) return block("LEASE_REVOKED");
   const p = s.policy;
   const codes: string[] = [];
   // The lease first: it is authority handed down from elsewhere, so its code is reported as its own and no policy
@@ -177,6 +188,21 @@ export function decide(s: State, a: RuntimeAction, at: string): Decision {
 export function decideError(s: State, code: string): Decision {
   if (s.halted) return block(s.halted);
   return { decision: "block", findings: [{ code }], halt: s.consecutive + 1 >= s.budgets.max_consecutive_blocks ? "CIRCUIT_OPEN" : null, cost: 0 };
+}
+
+/** Why a company notice cannot revoke this session's lease, or null when it does (from its revoked_at on). */
+export function revocationProblem(s: State, n: unknown): string | null {
+  if (!s.lease) return "a revocation in a session that runs under no lease";
+  const p = companyNoticeProblems(n);
+  if (p.length) return `the notice does not verify: ${p[0]}`;
+  const c = n as CompanyNotice;
+  if (c.company !== s.lease.signer.public_key) return "the notice is signed by another key than the lease's";
+  if (s.notices.includes(c.notice_hash)) return "the notice was already recorded";
+  return null;
+}
+export function applyRevocation(s: State, n: CompanyNotice): void {
+  s.notices.push(n.notice_hash);
+  if (s.revoked_at === null || Date.parse(n.revoked_at) < Date.parse(s.revoked_at)) s.revoked_at = n.revoked_at;
 }
 
 export function apply(s: State, a: RuntimeAction, d: Decision, at: string, seq = -1): void {
@@ -311,6 +337,7 @@ export function replay(records: unknown[]): Replay {
       if (!digestOk) b.push("policy.digest does not match policy.content");
       if (r.policy?.boundary && r.policy.boundary.policy_sha256 !== r.policy.digest) b.push("the bound Boundary proof names a different policy");
       if (r.lease !== undefined) b.push(...leaseProblems(r.lease).map((x) => `lease: ${x}`));
+      if (r.breaker !== undefined && (!relativePath(r.breaker) || r.lease === undefined)) b.push("breaker: a path inside the workspace, in a session with a lease");
       if (b.length) return problems.push(...b.map((x) => `${at}: ${x}`));
       start = r;
       s = initState(r);
@@ -329,6 +356,10 @@ export function replay(records: unknown[]): Replay {
       if (st.boundary) problems.push(`${at}: the policy changed in a session bound to a Boundary proof`);
       st.policy = r.content;
       st.policies.push(r.digest);
+    } else if (r.kind === "revocation") {
+      const rp = revocationProblem(st, r.notice);
+      if (rp) return problems.push(`${at}: ${rp}`);
+      applyRevocation(st, r.notice);
     } else if (r.kind === "action") {
       const ap = actionProblems(r.action);
       if (ap.length) return problems.push(...ap.map((x) => `${at}: ${x}`));
