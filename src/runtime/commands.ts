@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { hashOf } from "../canonical.ts";
-import { DOMAIN, isPublicKey, newKeyPem, signerFromPem, verifySignature } from "../keys.ts";
+import { agilityProblems, algFields, checkerOf, cosign, cosignerFromPem, newCosigner, pinsFromFlags, pinText, type Cosigner, type Pin } from "../agility.ts";
+import { DOMAIN, isPublicKey, newKeyPem, signerFromPem, verifySignature, withCosigner } from "../keys.ts";
 import { approvalsFor, entryLine } from "./approvals.ts";
 import { classify, inputDigest, realish, type Payload, type RuntimeAction } from "./classify.ts";
 import { closeSummary, CODE_TEXT, DEFAULT_BUDGETS, decide, decideError, initState, replay, watchBroken, type ActionRecord, type Budgets, type Decision, type StartRecord, type State, type TraceRecord, type Watch } from "./decide.ts";
@@ -41,6 +42,14 @@ function parseArgs(argv: string[], valued: string[], bools: string[] = []): Pars
   return p;
 }
 const one = (p: Parsed, k: string): string | undefined => p.flags.get(k)?.at(-1);
+/** --trust-pq style pins for the keys given with `trustFlag`; a bad pin is a usage error naming the flag. */
+const pinFlags = (p: Parsed, flag: string, trusted: string[], trustFlag: string): Map<string, Pin> => {
+  try {
+    return pinsFromFlags(p.flags.get(flag) ?? [], trusted);
+  } catch (e) {
+    throw new UsageError(`${flag}: ${(e as Error).message.replace(/^--trust-pq: /, "").replaceAll("--trust ", `${trustFlag} `)}`);
+  }
+};
 const keys = (p: Parsed, k: string): string[] => {
   const ks = (p.flags.get(k) ?? []).flatMap((v) => v.split(",")).filter(Boolean);
   for (const x of ks) if (!isPublicKey(x)) throw new UsageError(`${k} takes an Ed25519 public key (43 base64url characters)`);
@@ -88,11 +97,11 @@ export async function runtimeMain(argv: string[], io: RuntimeIo): Promise<number
   if (cmd === "record-outcome") return recordOutcome(rest, io);
   try {
     if (cmd === "approval") return approval(parseArgs(rest, ["--tool", "--command", "--input", "--cwd", "--policy", "--session"], ["--json"]), io);
-    if (cmd === "run") return await run(parseArgs(rest, ["--policy", "--boundary-proof", "--boundary-trust", "--session", "--max-calls", "--max-cost", "--max-wall", "--max-repeats", "--max-blocks"], ["--json"]), io);
+    if (cmd === "run") return await run(parseArgs(rest, ["--policy", "--boundary-proof", "--boundary-trust", "--boundary-trust-pq", "--session", "--max-calls", "--max-cost", "--max-wall", "--max-repeats", "--max-blocks"], ["--json"]), io);
     if (cmd === "audit") return audit(parseArgs(rest, ["--session"], ["--json"]), io);
-    if (cmd === "packet") return packet(parseArgs(rest, ["--key", "--session", "--out"], ["--json"]), io);
-    if (cmd === "verify") return verify(parseArgs(rest, ["--trust"], ["--json"]), io);
-    if (cmd === "keygen") return keygen(parseArgs(rest, ["--out"]), io);
+    if (cmd === "packet") return packet(parseArgs(rest, ["--key", "--pq-key", "--session", "--out"], ["--json"]), io);
+    if (cmd === "verify") return verify(parseArgs(rest, ["--trust", "--trust-pq"], ["--json"]), io);
+    if (cmd === "keygen") return keygen(parseArgs(rest, ["--out", "--pq"]), io);
     if (cmd === "demo") {
       const { runtimeDemo } = await import("./demo.ts");
       return await runtimeDemo(parseArgs(rest.slice(1), ["--out"]), io);
@@ -147,8 +156,9 @@ async function run(p: Parsed, io: RuntimeIo): Promise<number> {
   let boundary: BoundaryBinding | null = null;
   const proofFile = one(p, "--boundary-proof");
   const trust = keys(p, "--boundary-trust");
-  if (proofFile) boundary = bindBoundaryProof(readJson(resolve(io.cwd, proofFile), "--boundary-proof"), trust, digest);
-  else if (trust.length) throw new UsageError("--boundary-trust needs --boundary-proof");
+  const boundaryPins = pinFlags(p, "--boundary-trust-pq", trust, "--boundary-trust");
+  if (proofFile) boundary = bindBoundaryProof(readJson(resolve(io.cwd, proofFile), "--boundary-proof"), trust, digest, boundaryPins);
+  else if (trust.length || boundaryPins.size) throw new UsageError("--boundary-trust needs --boundary-proof");
 
   const budgets: Budgets = {
     ...DEFAULT_BUDGETS,
@@ -600,13 +610,30 @@ function packet(p: Parsed, io: RuntimeIo): number {
   } catch (e) {
     throw new UsageError(`--key: ${(e as Error).message}`);
   }
-  const body: ProofBody = { schema: PROOF_SCHEMA, tool: { ...TOOL }, issued_at: now(), ...facts(rp), trace: { file: TRACE, records: records.length, head: rp.head }, signer: { kind: "key-file", label: "Ed25519 key file (--key)", public_key: signer.publicKey } };
+  const pqFile = one(p, "--pq-key");
+  if (pqFile) {
+    const pqPath = real(resolve(io.cwd, pqFile));
+    if (pqPath.startsWith(out + sep)) throw new UsageError("--pq-key is inside the --out folder: keep the signing key out of what you hand over");
+    let pqPem: string;
+    try {
+      pqPem = readFileSync(pqPath, "utf8");
+    } catch {
+      throw new UsageError("--pq-key cannot be read");
+    }
+    try {
+      signer = withCosigner(signer, cosignerFromPem(null, pqPem));
+    } catch (e) {
+      throw new UsageError(`--pq-key: ${(e as Error).message}`);
+    }
+  }
+  const body: ProofBody = { schema: PROOF_SCHEMA, tool: { ...TOOL }, issued_at: now(), ...facts(rp), trace: { file: TRACE, records: records.length, head: rp.head }, signer: { kind: "key-file", label: "Ed25519 key file (--key)", public_key: signer.publicKey }, ...algFields(signer), checker: checkerOf() };
   const md = renderPacket(body, records.filter((r): r is ActionRecord => (r as ActionRecord).kind === "action"));
   const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
   const unsigned = { ...body, artifacts: [{ path: PACKET_MD, sha256: sha(md) }, { path: TRACE, sha256: sha(traceText) }] };
   const digest = hashOf(unsigned);
-  const proof: Proof = { ...unsigned, digest, signature: signer.sign(DOMAIN.proof, digest) };
-  if (!verifySignature(proof.signer.public_key, DOMAIN.proof, digest, proof.signature)) throw new Error("the signature does not verify under the key it was made with; nothing was written");
+  const proof: Proof = { ...unsigned, digest, signature: signer.sign(DOMAIN.proof, digest), ...cosign(signer, DOMAIN.proof, digest) };
+  if (!verifySignature(proof.signer.public_key, DOMAIN.proof, digest, proof.signature) || agilityProblems(proof as unknown as Record<string, unknown>, DOMAIN.proof, digest).length)
+    throw new Error("the signature does not verify under the key it was made with; nothing was written");
   const proofText = `${JSON.stringify(proof, null, 2)}\n`;
   // A folder under the working directory is shown as the relative path to type; anything else, redacted.
   const cwd = real(io.cwd);
@@ -638,13 +665,14 @@ function verify(p: Parsed, io: RuntimeIo): number {
   const file = resolve(io.cwd, p.pos[0] as string);
   const doc = readJson(file, basename(file));
   const dir = dirname(file);
-  const r = verifyHarnessProof(doc, keys(p, "--trust"), (name) => {
+  const trust = keys(p, "--trust");
+  const r = verifyHarnessProof(doc, trust, (name) => {
     try {
       return readFileSync(join(dir, name));
     } catch {
       return null;
     }
-  });
+  }, pinFlags(p, "--trust-pq", trust, "--trust"));
   const text = p.bools.has("--json")
     ? `${JSON.stringify(r, null, 2)}\n`
     : `${[`bloom-harness verify ${basename(file)}`, r.ok ? `VERIFIED: intact, signed by a trusted key (${r.signer}); terminal verdict ${r.verdict}, recomputed from the trace.` : "NOT VERIFIED:", ...r.problems.map((x) => `  - ${x}`), ...r.notes.map((n) => `  note: ${n}`)].join("\n")}\n`;
@@ -657,6 +685,18 @@ function keygen(p: Parsed, io: RuntimeIo): number {
   const outFile = one(p, "--out");
   if (!outFile || p.pos.length) throw new UsageError("keygen needs --out <file.pem>");
   const out = resolve(io.cwd, outFile);
+  const pqAlg = one(p, "--pq");
+  // The post-quantum key is made first, so a runtime that cannot make it writes nothing at all.
+  let pq: { cosigner: Cosigner; pem: string } | null = null;
+  if (pqAlg !== undefined) {
+    try {
+      pq = newCosigner(pqAlg);
+    } catch (e) {
+      throw new UsageError(`--pq: ${(e as Error).message}; nothing was written`);
+    }
+  }
+  const pqOut = out.replace(/\.pem$/i, "") + ".pq.pem";
+  if (pq && existsSync(pqOut)) throw new UsageError("the post-quantum key file already exists; nothing was overwritten");
   const { pem, publicKey } = newKeyPem();
   try {
     mkdirSync(dirname(out), { recursive: true });
@@ -664,6 +704,13 @@ function keygen(p: Parsed, io: RuntimeIo): number {
   } catch (e) {
     throw new UsageError((e as NodeJS.ErrnoException).code === "EEXIST" ? "the key file already exists; nothing was overwritten" : "the key file could not be written");
   }
-  io.stdout(`Wrote an Ed25519 signing key (PKCS#8 PEM). Keep it out of version control and out of any packet folder.\nPublic key (give this to whoever verifies, through a separate channel):\n${publicKey}\n`);
+  if (pq) {
+    try {
+      writeFileSync(pqOut, pq.pem, { mode: 0o600, flag: "wx" });
+    } catch {
+      throw new UsageError("the post-quantum key file could not be written (the Ed25519 key was written)");
+    }
+  }
+  io.stdout(`Wrote an Ed25519 signing key (PKCS#8 PEM). Keep it out of version control and out of any packet folder.\nPublic key (give this to whoever verifies, through a separate channel):\n${publicKey}\n${pq ? `Wrote a ${pq.cosigner.alg} key beside it: ${basename(pqOut)}. Sign with --pq-key ${basename(pqOut)}.\nPost-quantum pin (verifiers pass it as --trust-pq):\n${pinText(pq.cosigner)}\n` : ""}`);
   return 0;
 }

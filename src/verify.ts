@@ -1,7 +1,8 @@
-import { canonicalize, GENESIS, hashOf, without } from "./canonical.ts";
+import { canonicalize, GENESIS, hashOf } from "./canonical.ts";
 import { decide, settle, zeroCounters, type Counters, type HaltReason } from "./clamps.ts";
+import { agilityProblems, parsePin, type Pin, withoutSeal } from "./agility.ts";
 import { verifySignature } from "./keys.ts";
-import { verifyMandate, type Mandate } from "./mandate.ts";
+import { pinFor, verifyMandate, type Mandate } from "./mandate.ts";
 import { domainOf, receiptProblems, type Authorization, type Outcome, type Receipt } from "./receipts.ts";
 import { noticeProblems, type RevocationNotice } from "./revocation.ts";
 
@@ -30,7 +31,8 @@ export type Verdict = { valid: boolean; failures: string[]; facts: Facts };
 export type VerifyInput = {
   mandate: unknown;
   receipts: unknown[];
-  trust: { principal: string; harness?: string };
+  /** Pinned keys. principal_pq / harness_pq pin their post-quantum keys ("ALG:key"); the mandate's cosigner_pins are used otherwise. */
+  trust: { principal: string; harness?: string; principal_pq?: string; harness_pq?: string };
   /** The principal's signed revocation notice, if the mandate was revoked. */
   revocation?: unknown;
 };
@@ -42,10 +44,20 @@ const bump = (o: Record<string, number>, k: string, n = 1) => {
 export function verifyRun(input: VerifyInput): Verdict {
   const failures: string[] = [];
   const facts: Facts = { receipts: input.receipts.length, permitted: 0, refused: 0, refusals_by_reason: {}, calls_by_tool: {}, spend_cents: 0, outcomes: {}, approvals_used: 0, incomplete: [], halted: null };
-  const mp = verifyMandate(input.mandate, { principal: input.trust.principal });
+  const mp = verifyMandate(input.mandate, { principal: input.trust.principal, ...(input.trust.principal_pq !== undefined ? { principal_pq: input.trust.principal_pq } : {}) });
   if (mp.length) return { valid: false, failures: mp, facts };
   const m = input.mandate as Mandate;
   if (input.trust.harness !== undefined && input.trust.harness !== m.harness) failures.push("mandate.harness: the mandate names a harness key other than the pinned one");
+  let harnessPin: Pin | null = pinFor(m, m.harness);
+  if (input.trust.harness_pq !== undefined) {
+    try {
+      const given = parsePin(input.trust.harness_pq);
+      if (harnessPin && (harnessPin.alg !== given.alg || harnessPin.publicKey !== given.publicKey)) failures.push("mandate.cosigner_pins: the harness's pin differs from the pinned one");
+      harnessPin = given;
+    } catch (e) {
+      return { valid: false, failures: [`trust.harness_pq: ${(e as Error).message}`], facts };
+    }
+  }
   let revokedAt: number | null = null;
   if (input.revocation !== undefined) {
     const np = noticeProblems(input.revocation, m);
@@ -72,8 +84,9 @@ export function verifyRun(input: VerifyInput): Verdict {
     }
     const r = raw as Receipt;
     if (r.mandate_id !== m.mandate_id || r.mandate_hash !== m.mandate_hash) failures.push(`${at}: belongs to another mandate`);
-    if (hashOf(without(r, "receipt_hash", "harness_signature")) !== r.receipt_hash) failures.push(`${at}: receipt_hash does not match its contents (edited after signing)`);
+    if (hashOf(withoutSeal(r, "receipt_hash", "harness_signature")) !== r.receipt_hash) failures.push(`${at}: receipt_hash does not match its contents (edited after signing)`);
     else if (r.harness !== m.harness || !verifySignature(m.harness, domainOf(r), r.receipt_hash, r.harness_signature)) failures.push(`${at}: not signed by the mandate's harness key`);
+    else failures.push(...agilityProblems(r, domainOf(r), r.receipt_hash, "optional", harnessPin).map((x) => `${at}: ${x}`));
     if (seen.has(r.receipt_hash)) failures.push(`${at}: repeats an earlier receipt`);
     seen.add(r.receipt_hash);
     if (r.seq !== i + 1) failures.push(`${at}: seq ${r.seq}, expected ${i + 1} (a receipt is missing, reordered or inserted)`);

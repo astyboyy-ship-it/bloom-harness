@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { canonicalize, HEX64, hashOf } from "../canonical.ts";
+import { agilityProblems, type Pin } from "../agility.ts";
 import { DOMAIN, isPublicKey, isSignature, verifySignature } from "../keys.ts";
 import { parseJsonl } from "../sinks.ts";
 import { CODE_TEXT, HALTS, HARD, replay, summarize, watchBroken, type ActionRecord, type Budgets, type Replay, type Summary, type Watch } from "./decide.ts";
@@ -24,10 +25,15 @@ export type Proof = Summary & {
   trace: { file: typeof TRACE; records: number; head: string };
   artifacts: { path: string; sha256: string }[];
   signer: { kind: "key-file"; label: string; public_key: string };
+  /** Crypto-agility (../agility.ts): absent on proofs made before it, which verify as Ed25519 alone. */
+  algs?: string[];
+  cosigner_keys?: string[];
+  checker?: { name: string; version: string; sha256: string };
   digest: string;
   signature: string;
+  cosignatures?: string[];
 };
-export type ProofBody = Omit<Proof, "artifacts" | "digest" | "signature">;
+export type ProofBody = Omit<Proof, "artifacts" | "digest" | "signature" | "cosignatures">;
 
 const sha256 = (s: string | Buffer): string => createHash("sha256").update(s).digest("hex");
 
@@ -126,9 +132,9 @@ export function renderPacket(p: ProofBody, actions: ActionRecord[]): string {
 
 export type VerifyResult = { ok: boolean; trusted: boolean; problems: string[]; notes: string[]; signer: string | null; verdict: string | null };
 
-export function verifyHarnessProof(doc: unknown, trust: string[], read: (name: string) => Buffer | null): VerifyResult {
+export function verifyHarnessProof(doc: unknown, trust: string[], read: (name: string) => Buffer | null, pins: Map<string, Pin> = new Map()): VerifyResult {
   try {
-    return check(doc, trust, read);
+    return check(doc, trust, read, pins);
   } catch (e) {
     return { ok: false, trusted: false, problems: [`the proof is malformed (${e instanceof Error ? e.message : String(e)})`], notes: [], signer: null, verdict: null };
   }
@@ -136,7 +142,7 @@ export function verifyHarnessProof(doc: unknown, trust: string[], read: (name: s
 
 const FOREIGN: Record<string, string> = { [BOUNDARY_PROOF_SCHEMA]: "a Bloom Boundary proof: check it with bloom-boundary verify", "bloom-gate-attestation/1": "a Bloom Gate attestation: check it with gate verify" };
 
-function check(doc: unknown, trust: string[], read: (name: string) => Buffer | null): VerifyResult {
+function check(doc: unknown, trust: string[], read: (name: string) => Buffer | null, pins: Map<string, Pin>): VerifyResult {
   const problems: string[] = [];
   const notes: string[] = [];
   const d = doc as Proof;
@@ -146,11 +152,12 @@ function check(doc: unknown, trust: string[], read: (name: string) => Buffer | n
   }
   const signer = isPublicKey(d.signer?.public_key) ? d.signer.public_key : null;
   if (!signer) problems.push("signer.public_key is missing or not an Ed25519 public key");
-  const { digest, signature, ...body } = d;
+  const { digest, signature, cosignatures: _cosignatures, ...body } = d;
   if (typeof digest !== "string" || !HEX64.test(digest)) problems.push("digest is missing or malformed");
   else if (hashOf(body) !== digest) problems.push("the content does not match the digest: the proof was altered after it was signed");
   if (!isSignature(signature)) problems.push("signature is missing or malformed");
   else if (signer && typeof digest === "string" && !verifySignature(signer, DOMAIN.proof, digest, signature)) problems.push("the signature does not verify under the signer key and the harness proof domain");
+  else if (typeof digest === "string") problems.push(...agilityProblems(d as unknown as Record<string, unknown>, DOMAIN.proof, digest, "optional", (signer && pins.get(signer)) || null));
 
   const files = new Map<string, Buffer>();
   const names = Array.isArray(d.artifacts) ? d.artifacts.map((a) => a?.path) : [];

@@ -1,4 +1,5 @@
 import { canonicalize, HEX64, hashOf, sha256Hex } from "../canonical.ts";
+import { agilityProblems, type Pin } from "../agility.ts";
 import { isPublicKey, verifySignature } from "../keys.ts";
 
 /**
@@ -168,15 +169,16 @@ export type BoundaryBinding = { digest: string; signer: string; gate: "PASS"; po
  * pinned key, record a PASS posture, and name the very policy this run enforces. Anything else refuses the run.
  * It checks the signed content, not the packet beside it: `bloom-boundary verify` is the full check of a proof.
  */
-export function bindBoundaryProof(doc: unknown, trust: string[], policySha: string): BoundaryBinding {
+export function bindBoundaryProof(doc: unknown, trust: string[], policySha: string, pins: Map<string, Pin> = new Map()): BoundaryBinding {
   const p: string[] = [];
   if (!isObj(doc) || doc.schema !== BOUNDARY_PROOF_SCHEMA) throw new PolicyError([`not a ${BOUNDARY_PROOF_SCHEMA} file`], "the Boundary proof");
   const signer = isObj(doc.signer) && isPublicKey(doc.signer.public_key) ? doc.signer.public_key : null;
-  const { digest, signature, ...body } = doc;
+  const { digest, signature, cosignatures: _cosignatures, ...body } = doc;
   if (!signer) p.push("signer.public_key is missing or not an Ed25519 public key");
   if (typeof digest !== "string" || !HEX64.test(digest)) p.push("digest is missing or malformed");
   else if (hashOf(body) !== digest) p.push("the content does not match the digest: the proof was altered after it was signed");
   else if (signer && !verifySignature(signer, BOUNDARY_DOMAIN, digest, signature)) p.push("the signature does not verify under the signer key and Boundary's domain");
+  else p.push(...agilityProblems(doc, BOUNDARY_DOMAIN, digest, "optional", (signer && pins.get(signer)) || null));
   if (!trust.length) p.push("the signer is not pinned: pass --boundary-trust <public key>");
   else if (signer && !trust.includes(signer)) p.push("signed by a key that is not in --boundary-trust");
   const pol = isObj(doc.policy) ? doc.policy : {};

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { DemoFolderError, runDemo } from "./demo.ts";
+import { isPinText } from "./agility.ts";
 import { isPublicKey } from "./keys.ts";
 import { parseJsonl } from "./sinks.ts";
 import { verifyRun } from "./verify.ts";
@@ -20,17 +21,25 @@ Runtime boundary: a policy-bound session around an agent, decided per tool call,
                                                               approval lines that would let exactly it through
   bloom-harness audit [--session <dir>] [--json]             replay the live trace: chain, decisions, budgets,
                                                               and the approval line for every approvable block
-  bloom-harness packet --key <pem> [--session <dir>] [--out ./bloom-harness-packet]
+  bloom-harness packet --key <pem> [--pq-key <pem>] [--session <dir>] [--out ./bloom-harness-packet]
                                                               sign the session: RUNTIME_EXECUTION_PACKET.md,
                                                               harness-proof.json and a copy of trace.jsonl
-  bloom-harness verify <harness-proof.json> --trust <key>    offline: signature, pinned key, files, chain, verdict
-  bloom-harness keygen --out <file.pem>                      an Ed25519 key (bloom-boundary keygen keys work too)
+  bloom-harness verify <harness-proof.json> --trust <key> [--trust-pq <ALG:key>]
+                                                              offline: signature, pinned key, files, chain, verdict
+  bloom-harness keygen --out <file.pem> [--pq <ALG>]         an Ed25519 key (bloom-boundary keygen keys work too);
+                                                              --pq ML-DSA-65 also writes <file>.pq.pem and prints its pin
+
+Post-quantum second signature (optional): --pq-key <pem> adds an ML-DSA or SLH-DSA signature beside the Ed25519
+one; --trust-pq pins it ("ALG:key", or "<ed25519 key>=ALG:key" with several --trust keys), so a proof without it
+is refused as a downgrade. Needs Node 24.7 or later (OpenSSL 3.5); older Node refuses such proofs rather than
+half-check them.
   bloom-harness demo runtime [--out ./harness-runtime-demo]  a scripted agent under the boundary, signed, checked
 
 Options for run:
   --policy <file>            bloom-boundary-policy/1 (default ./bloom.policy.json). No policy, no session.
   --boundary-proof <file>    bind to a signed bloom-boundary proof: it must name this exact policy and record PASS
   --boundary-trust <key>     the Ed25519 public key that proof must be signed by
+  --boundary-trust-pq <ALG:key>  that signer's pinned post-quantum key (the proof must carry its cosignature)
   --session <dir>            inside the workspace (default ./.bloom-harness/session); must be new or empty
   --max-calls <n> (200)   --max-cost <units> (500)   --max-wall <90s|30m|2h> (30m)
   --max-repeats <n> (5)   --max-blocks <n> (5): blocked calls in a row that open the circuit
@@ -40,7 +49,8 @@ and every check-action block (2 is the code that blocks a Claude Code hook); 4 t
 
 Mandate kernel: a principal-signed mandate, clamps on every call, signed receipts.
   bloom-harness verify --mandate <file.json> --receipts <file.jsonl> --principal <public key>
-                       [--harness <public key>] [--revocation <notice.json>] [--json]
+                       [--harness <public key>] [--principal-pq <ALG:key>] [--harness-pq <ALG:key>]
+                       [--revocation <notice.json>] [--json]
   bloom-harness demo [--out <folder>]
 
 verify  Checks a run offline: the mandate against the pinned principal key, every receipt's hash and signature,
@@ -61,7 +71,7 @@ const isRuntime = (argv: string[]): boolean => {
 
 class UsageError extends Error {}
 
-const KERNEL_OPTIONS = ["--mandate", "--receipts", "--principal", "--harness", "--revocation", "--json", "--out"];
+const KERNEL_OPTIONS = ["--mandate", "--receipts", "--principal", "--harness", "--principal-pq", "--harness-pq", "--revocation", "--json", "--out"];
 
 function parse(argv: string[]): { cmd: string; flags: Map<string, string | true> } {
   const [cmd = "", ...rest] = argv;
@@ -117,7 +127,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
       return r.valid ? 0 : 1;
     }
     if (cmd === "verify") {
-      allow(["--mandate", "--receipts", "--principal", "--harness", "--revocation", "--json"]);
+      allow(["--mandate", "--receipts", "--principal", "--harness", "--principal-pq", "--harness-pq", "--revocation", "--json"]);
       const need = (k: string) => {
         const v = flags.get(k);
         if (typeof v !== "string") throw new UsageError(`verify needs ${k}`);
@@ -129,6 +139,13 @@ export async function main(argv: string[], io: Io): Promise<number> {
       if (!isPublicKey(principal)) throw new UsageError("--principal must be an Ed25519 public key (43 base64url characters)");
       const harness = flags.get("--harness");
       if (harness !== undefined && !isPublicKey(harness)) throw new UsageError("--harness must be an Ed25519 public key (43 base64url characters)");
+      const pq: { principal_pq?: string; harness_pq?: string } = {};
+      for (const [flag, k] of [["--principal-pq", "principal_pq"], ["--harness-pq", "harness_pq"]] as const) {
+        const v = flags.get(flag);
+        if (v === undefined) continue;
+        if (!isPinText(v)) throw new UsageError(`${flag} must be ALG:public-key, as keygen --pq prints it`);
+        pq[k] = v as string;
+      }
       const mandate = readJson(resolve(io.cwd, mandatePath), "mandate");
       let text: string;
       try {
@@ -139,7 +156,7 @@ export async function main(argv: string[], io: Io): Promise<number> {
       const { values, problems } = parseJsonl(text.replace(/^﻿/, ""));
       if (problems.length) throw new UsageError(`receipts ${file}: ${problems.join("; ")}`);
       const rev = flags.get("--revocation");
-      const v = verifyRun({ mandate, receipts: values, trust: { principal, ...(typeof harness === "string" ? { harness } : {}) }, ...(typeof rev === "string" ? { revocation: readJson(resolve(io.cwd, rev), "revocation notice") } : {}) });
+      const v = verifyRun({ mandate, receipts: values, trust: { principal, ...(typeof harness === "string" ? { harness } : {}), ...pq }, ...(typeof rev === "string" ? { revocation: readJson(resolve(io.cwd, rev), "revocation notice") } : {}) });
       if (flags.has("--json")) io.stdout(`${JSON.stringify(v, null, 2)}\n`);
       else {
         const f = v.facts;

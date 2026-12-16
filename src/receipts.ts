@@ -1,5 +1,6 @@
 import { hashOf, HEX64, isIso } from "./canonical.ts";
 import { HALTS, REASONS, type Check, type Counters, type HaltReason, type ReasonCode, type Revocation } from "./clamps.ts";
+import { AGILITY_BODY_FIELDS, AGILITY_SEAL_FIELDS, algFields, checkerOf, cosign } from "./agility.ts";
 import { DOMAIN, isPublicKey, isSignature, type Signer } from "./keys.ts";
 import { fields, int, isObj } from "./shape.ts";
 
@@ -35,8 +36,10 @@ export type AuthorizationBody = {
   halt: HaltReason | null;
   issued_at: string;
   harness: string;
-};
-export type Authorization = AuthorizationBody & { receipt_hash: string; harness_signature: string };
+} & Agility;
+/** Crypto-agility fields (agility.ts). Receipts minted since they were added carry algs and checker; older ones verify without. */
+export type Agility = { algs?: string[]; cosigner_keys?: string[]; checker?: { name: string; version: string; sha256: string } };
+export type Authorization = AuthorizationBody & { receipt_hash: string; harness_signature: string; cosignatures?: string[] };
 
 export const STATUSES = ["OK", "TOOL_ERROR", "THREW", "TIMEOUT", "OUTPUT_NOT_JSON", "POSTCONDITION_FAILED"] as const;
 export type OutcomeStatus = (typeof STATUSES)[number];
@@ -63,8 +66,8 @@ export type OutcomeBody = {
   halt: HaltReason | null;
   issued_at: string;
   harness: string;
-};
-export type Outcome = OutcomeBody & { receipt_hash: string; harness_signature: string };
+} & Agility;
+export type Outcome = OutcomeBody & { receipt_hash: string; harness_signature: string; cosignatures?: string[] };
 export type Receipt = Authorization | Outcome;
 
 export class ReceiptInvariantError extends Error {
@@ -116,8 +119,9 @@ export function receiptProblems(r: unknown, sealed = true): string[] {
   if (!isObj(r)) return ["not an object"];
   const p: string[] = [];
   const seal = sealed ? SEAL : [];
+  const optional = [...AGILITY_BODY_FIELDS, ...(sealed ? AGILITY_SEAL_FIELDS : [])];
   if (r.receipt_type === "AUTHORIZATION") {
-    fields(p, r, "receipt", [...AUTH_FIELDS, ...seal]);
+    fields(p, r, "receipt", [...AUTH_FIELDS, ...seal, ...optional], [...AUTH_FIELDS, ...seal]);
     common(p, r);
     if (r.action_hash !== null && (typeof r.action_hash !== "string" || !HEX64.test(r.action_hash))) p.push("action_hash: expected 64 hex characters or null");
     if (r.approval !== null && !isObj(r.approval)) p.push("approval: expected an object or null");
@@ -139,7 +143,7 @@ export function receiptProblems(r: unknown, sealed = true): string[] {
     if (r.result === "FAIL" && RUN_HALTS.includes(r.reason_code as HaltReason) && r.halt !== r.reason_code) p.push(`a ${r.reason_code as string} refusal must halt the run`);
     if (r.halt === "FAILURE_LIMIT_REACHED") p.push("an authorization cannot halt for failures");
   } else if (r.receipt_type === "OUTCOME") {
-    fields(p, r, "receipt", [...OUTCOME_FIELDS, ...seal]);
+    fields(p, r, "receipt", [...OUTCOME_FIELDS, ...seal, ...optional], [...OUTCOME_FIELDS, ...seal]);
     common(p, r);
     if (typeof r.action_id !== "string" || r.action_id.length === 0) p.push("action_id: expected text");
     if (typeof r.authorization_hash !== "string" || !HEX64.test(r.authorization_hash)) p.push("authorization_hash: expected 64 hex characters");
@@ -168,11 +172,13 @@ export function receiptProblems(r: unknown, sealed = true): string[] {
 
 export const domainOf = (r: { receipt_type: string }) => (r.receipt_type === "OUTCOME" ? DOMAIN.outcome : DOMAIN.authorization);
 
-function seal<B extends AuthorizationBody | OutcomeBody>(body: B, signer: Signer): B & { receipt_hash: string; harness_signature: string } {
+function seal<B extends AuthorizationBody | OutcomeBody>(unsealed: B, signer: Signer): B & { receipt_hash: string; harness_signature: string; cosignatures?: string[] } {
+  // The algorithm list, any cosigner key and the checker are part of the body, so the hash and signature cover them.
+  const body = { ...unsealed, ...algFields(signer), checker: checkerOf() } as B;
   const p = receiptProblems(body, false);
   if (p.length) throw new ReceiptInvariantError(`${body.receipt_type.toLowerCase()} receipt: ${p.join("; ")}`);
   const receipt_hash = hashOf(body);
-  return { ...body, receipt_hash, harness_signature: signer.sign(domainOf(body), receipt_hash) };
+  return { ...body, receipt_hash, harness_signature: signer.sign(domainOf(body), receipt_hash), ...cosign(signer, domainOf(body), receipt_hash) };
 }
 
 export const mintAuthorization = (b: Omit<AuthorizationBody, "receipt_type" | "version" | "harness">, signer: Signer): Authorization =>

@@ -3,7 +3,7 @@ import type { Approval } from "./approval.ts";
 import { assertPlainJson, GENESIS, hashOf, isIso, sha256Hex } from "./canonical.ts";
 import { decide, settle, zeroCounters, type Check, type Counters, type HaltReason, type Revocation } from "./clamps.ts";
 import type { Signer } from "./keys.ts";
-import { MandateError, verifyMandate, type Mandate } from "./mandate.ts";
+import { MandateError, pinFor, verifyMandate, type Mandate } from "./mandate.ts";
 import { checkProblems, mintAuthorization, mintOutcome, type Authorization, type Outcome, type OutcomeStatus, type Receipt } from "./receipts.ts";
 import type { RevocationSource } from "./revocation.ts";
 import { errorText, isObj } from "./shape.ts";
@@ -19,6 +19,8 @@ export type HarnessOptions = {
   mandate: Mandate;
   /** The principal key this harness trusts. A mandate signed by any other key is refused. */
   principal: string;
+  /** Optional: the principal's pinned post-quantum key ("ALG:key"). */
+  principal_pq?: string;
   /** The harness's own key: it must be the key the mandate names, and it signs every receipt. */
   signer: Signer;
   sink: Sink;
@@ -104,8 +106,11 @@ export class Harness {
   #queue: Promise<unknown> = Promise.resolve();
 
   constructor(o: HarnessOptions) {
-    const problems = verifyMandate(o.mandate, { principal: o.principal });
+    const problems = verifyMandate(o.mandate, { principal: o.principal, ...(o.principal_pq !== undefined ? { principal_pq: o.principal_pq } : {}) });
     if (!problems.length && o.signer.publicKey !== o.mandate.harness) problems.push("mandate.harness: the mandate names another harness key than this harness's signer");
+    const pin = problems.length ? null : pinFor(o.mandate, o.mandate.harness);
+    if (pin && (o.signer.cosigner?.alg !== pin.alg || o.signer.cosigner.publicKey !== pin.publicKey))
+      problems.push(`mandate.cosigner_pins: the mandate pins this harness's ${pin.alg} key, but the signer does not cosign with it; nothing would verify`);
     for (const t of Object.keys(o.postconditions ?? {})) if (!problems.length && !Object.hasOwn(o.mandate.tools, t)) problems.push(`postconditions.${t}: not a tool of this mandate`);
     if (problems.length) throw new MandateError(problems);
     this.mandate = deepFreeze(structuredClone(o.mandate));
