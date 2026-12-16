@@ -362,6 +362,26 @@ a `BLOOM_HARNESS_COMPANY_REVOCATION` under the existing revocation domain. It na
 
 A notice cannot be taken back: a company that resumes signs new mandates and leases with a new key.
 
+### MCP gateway mode
+
+For hosts without a pre-tool hook, the MCP client starts the gateway instead of the server:
+
+```json
+{ "mcpServers": { "tickets": { "command": "node", "args": ["/path/to/bloom-harness/bin/bloom-harness.mjs", "gateway", "--server", "tickets", "--", "node", "tickets-server.js"] } } }
+```
+
+The gateway starts the server and sits between the two on stdio (JSON-RPC 2.0, one message per line). Each
+`tools/call` is rendered as the PreToolUse payload for `mcp__<server>__<tool>` and decided by `check-action` itself,
+in process: the same policy, lease, breaker, budgets, codes and trace records. An allowed call is forwarded
+unchanged, and the server's answer is recorded as its outcome. A blocked call never reaches the server; the client
+gets a JSON-RPC error (code -32001) whose `data.codes` names the codes. Everything else passes through. It finds
+the session as the hook does (`--session`, or `BLOOM_HARNESS_SESSION` when the client runs under `run`); with none,
+every call is blocked. A line that is not JSON, and a batch holding a `tools/call`, are refused, never forwarded.
+
+Built and tested against an in-process fake MCP server and a fixture server over real stdio pipes, **not verified
+against a live MCP client**. Under a host that also runs the hook (Claude Code), a call through the gateway is
+decided twice; use one or the other for a server. Only the stdio transport is covered, not HTTP.
+
 ## What it is, and what it is not
 
 The harness decides whether each call may run, runs it with a timeout, and proves what was asked and what came

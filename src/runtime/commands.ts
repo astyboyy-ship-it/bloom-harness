@@ -105,6 +105,14 @@ export async function runtimeMain(argv: string[], io: RuntimeIo): Promise<number
     if (cmd === "packet") return packet(parseArgs(rest, ["--key", "--pq-key", "--session", "--out"], ["--json"]), io);
     if (cmd === "verify") return verify(parseArgs(rest, ["--trust", "--trust-pq"], ["--json"]), io);
     if (cmd === "keygen") return keygen(parseArgs(rest, ["--out", "--pq"]), io);
+    if (cmd === "gateway") {
+      const p = parseArgs(rest, ["--server", "--session"]);
+      const server = one(p, "--server");
+      if (!server || !p.rest.length || p.pos.length) throw new UsageError("gateway needs --server <name> and the server command after --: bloom-harness gateway --server <name> -- <command> [args...]");
+      const { runGateway } = await import("./gateway.ts");
+      const given = one(p, "--session") ?? io.env[SESSION_ENV];
+      return await runGateway({ server, session: given ? real(resolve(io.cwd, given)) : null, command: p.rest, io, hooks: { check: checkAction, outcome: recordOutcome }, stdin: process.stdin, stdout: (s) => process.stdout.write(s) });
+    }
     if (cmd === "demo") {
       const { runtimeDemo } = await import("./demo.ts");
       return await runtimeDemo(parseArgs(rest.slice(1), ["--out"]), io);
@@ -314,7 +322,7 @@ const UNREADABLE: RuntimeAction = { tool: "(unreadable)", subject: "(unreadable)
  * stderr tells the agent why. Every failure blocks: no session, an unreadable trace, a broken chain, a lock
  * timeout, a policy that fails to load, a record the firewall stops, a record that cannot be written.
  */
-function checkAction(argv: string[], io: RuntimeIo): number {
+export function checkAction(argv: string[], io: RuntimeIo): number {
   let json = false;
   let ctx: ReturnType<typeof sessionFrom> | null = null;
   const blocked = (why: string): number => {
@@ -558,7 +566,7 @@ function approval(p: Parsed, io: RuntimeIo): number {
  * that does not verify, a call it cannot match), it writes nothing and exits 0. Replay checks every record it does
  * write. No tool output or error text is kept: an error is recorded as its sha256.
  */
-function recordOutcome(argv: string[], io: RuntimeIo): number {
+export function recordOutcome(argv: string[], io: RuntimeIo): number {
   const skip = (why: string): number => {
     try {
       io.stderr(`bloom-harness record-outcome: nothing recorded (${why})\n`);

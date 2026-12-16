@@ -28,6 +28,10 @@ Runtime boundary: a policy-bound session around an agent, decided per tool call,
                                                               offline: signature, pinned key, files, chain, verdict
   bloom-harness keygen --out <file.pem> [--pq <ALG>]         an Ed25519 key (bloom-boundary keygen keys work too);
                                                               --pq ML-DSA-65 also writes <file>.pq.pem and prints its pin
+  bloom-harness gateway --server <name> [--session <dir>] -- <MCP server command> [args...]
+                                                              MCP gateway mode: start the server and sit between it
+                                                              and the client on stdio; each tools/call is decided by
+                                                              check-action (blocked: a JSON-RPC error, never sent on)
 
 Post-quantum second signature (optional): --pq-key <pem> adds an ML-DSA or SLH-DSA signature beside the Ed25519
 one; --trust-pq pins it ("ALG:key", or "<ed25519 key>=ALG:key" with several --trust keys), so a proof without it
@@ -71,7 +75,7 @@ export type Io = { stdout: (s: string) => void; stderr: (s: string) => void; cwd
 /** Commands of the runtime boundary (src/runtime): everything except the mandate kernel's verify and demo. */
 const isRuntime = (argv: string[]): boolean => {
   const [cmd, first] = argv;
-  return ["run", "check-action", "record-outcome", "approval", "audit", "packet", "keygen"].includes(cmd ?? "") || (cmd === "verify" && first !== undefined && !first.startsWith("--")) || (cmd === "demo" && first === "runtime");
+  return ["run", "check-action", "record-outcome", "approval", "audit", "packet", "keygen", "gateway"].includes(cmd ?? "") || (cmd === "verify" && first !== undefined && !first.startsWith("--")) || (cmd === "demo" && first === "runtime");
 };
 
 class UsageError extends Error {}

@@ -21,3 +21,4 @@ export { bindBoundaryProof, parsePolicy, policyDigest, PolicyError, type Policy 
 export { bindLeaseProblems, LEASE_CODES, leaseCode, leaseProblems, type Lease } from "./runtime/lease.ts";
 export { CONDUCT_CHECKER, CONDUCT_PREDICATE, proofToClaim } from "./claim.ts";
 export { sealProof } from "./runtime/packet.ts";
+export { BLOCKED_ERROR, Gateway, type GatewayOptions } from "./runtime/gateway.ts";
