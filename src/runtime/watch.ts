@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { canonicalize } from "../canonical.ts";
+import type { WorkspaceChanges } from "./decide.ts";
 
 /**
  * What `run` watches while the agent works. `run` is the agent's parent, outside its tool calls, so it sees what
@@ -13,11 +14,12 @@ import { canonicalize } from "../canonical.ts";
  * rules it saves to settings.local.json when a person answers "don't ask again") are not mistaken for tampering:
  * - Claude Code settings: the hooks, the switch that disables them, and the MCP server switches;
  * - MCP server configs and Cursor hooks, whole;
- * - git: the hook scripts, and the config keys that run code (core.hooksPath, core.fsmonitor, core.sshCommand).
+ * - git: the hook scripts, and the config keys that run code (core.hooksPath, core.fsmonitor, core.sshCommand);
+ * - files that act by themselves: VS Code tasks, Cursor rules, GitHub workflows and actions, whole.
  *
  * Digests stay in this process's memory. Nothing read here is written anywhere: only the changed paths are.
  */
-export const WATCHED = [".claude/settings.json", ".claude/settings.local.json", ".mcp.json", ".cursor/mcp.json", ".cursor/hooks.json", ".vscode/mcp.json", ".git/config", ".git/hooks/"] as const;
+export const WATCHED = [".claude/settings.json", ".claude/settings.local.json", ".mcp.json", ".cursor/mcp.json", ".cursor/hooks.json", ".vscode/mcp.json", ".git/config", ".git/hooks/", ".vscode/tasks.json", ".cursorrules", ".cursor/rules/", ".github/workflows/", ".github/actions/"] as const;
 
 const SETTINGS_KEYS = ["hooks", "disableAllHooks", "enableAllProjectMcpServers", "enabledMcpjsonServers", "disabledMcpjsonServers"];
 const GIT_EXEC = /^\s*(hookspath|fsmonitor|sshcommand)\s*=.*$/gim;
@@ -58,11 +60,11 @@ function fileState(root: string, rel: string): string | null {
 
 export type Snapshot = Map<string, string>;
 
-/** The watched files that exist, each with the digest of its relevant part. A folder is read one level deep. */
+/** The watched files that exist, each with the digest of its relevant part. Git reads its hooks folder one level deep. */
 export function snapshot(root: string): Snapshot {
   const out: Snapshot = new Map();
   for (const rel of WATCHED) {
-    const names = rel.endsWith("/") ? listFiles(join(root, rel)).map((n) => `${rel}${n}`) : [rel];
+    const names = rel.endsWith("/") ? listFiles(join(root, rel), rel !== ".git/hooks/").map((n) => `${rel}${n}`) : [rel];
     for (const r of names) {
       const s = fileState(root, r);
       if (s !== null) out.set(r, s);
@@ -71,17 +73,44 @@ export function snapshot(root: string): Snapshot {
   return out;
 }
 
-function listFiles(dir: string): string[] {
+/** A link counts as the file it leads to: Git and the editors follow it. */
+function listFiles(dir: string, deep: boolean): string[] {
   try {
-    return readdirSync(dir, { withFileTypes: true })
-      .filter((d) => d.isFile())
-      .map((d) => d.name)
+    return readdirSync(dir, { withFileTypes: true, recursive: deep })
+      .filter((d) => !d.isDirectory())
+      .map((d) => relative(dir, join(d.parentPath, d.name)).split(sep).join("/"))
       .sort()
       .slice(0, MAX_FILES);
   } catch {
     return [];
   }
 }
+
+const SKIPPED = new Set([".git", "node_modules", ".bloom-harness"]);
+const MAX_WORKSPACE = 20_000;
+/** Every file of the workspace but Git's own, node_modules and local sessions, by digest; null when it cannot be read whole. */
+export function workspaceFiles(root: string): Snapshot | null {
+  const out: Snapshot = new Map();
+  const walk = (rel: string): boolean => {
+    for (const d of readdirSync(join(root, rel), { withFileTypes: true })) {
+      const r = rel ? `${rel}/${d.name}` : d.name;
+      if (d.isDirectory()) {
+        if (!SKIPPED.has(d.name) && !walk(r)) return false;
+      } else if (out.size >= MAX_WORKSPACE) return false;
+      else if (d.isFile()) out.set(r, createHash("sha256").update(readFileSync(join(root, r))).digest("hex"));
+      else out.set(r, "link");
+    }
+    return true;
+  };
+  try {
+    return walk("") ? out : null;
+  } catch {
+    return null;
+  }
+}
+/** What changed in the workspace between two listings, for the close record of a decision service. */
+export const workspaceChanges = (before: Snapshot | null, after: Snapshot | null): WorkspaceChanges =>
+  before && after ? { files: after.size, changed: changedPaths(before, after) } : { error: `the workspace could not be read in full, or has more than ${MAX_WORKSPACE} files` };
 
 /** Paths added, removed or changed between two snapshots, sorted. */
 export function changedPaths(before: Snapshot, after: Snapshot): string[] {

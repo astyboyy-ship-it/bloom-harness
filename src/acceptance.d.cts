@@ -1,0 +1,40 @@
+/** Types of acceptance.cjs, for the TypeScript tools. The .cjs file itself is byte-identical in every Bloom tool. */
+export type Json = null | boolean | number | string | Json[] | { [k: string]: Json };
+export type Gate = "G0" | "G1" | "G2" | "G3" | "G4" | "G5" | "G6" | "G7" | "G8";
+export type Threshold = { op: "eq" | "lte" | "gte" | "in" | "subset_of"; value: unknown };
+export type Criterion = { id: string; gate: Gate; service: 1 | 2 | 3; statement: string; check: string; params?: Record<string, string>; threshold: Threshold; severity: "blocking" | "advisory" };
+export type ApprovedConfig = { path: string; sha256: string; reason: string };
+export type Criteria = {
+  schema: string; criteria_id: string; version: number; created_at: string; expires_at: string;
+  scope: { system: string; repo: string; statement: string; out_of_scope?: string }; risk_tier: string;
+  contracts: { id: string; title: string; path: string; sha256: string }[];
+  approved_configs: ApprovedConfig[]; criteria: Criterion[];
+  approvals_required: { gate: Gate; role: string }[]; overrides: { allowed: boolean; max_hours: number };
+  signer: { public_key: string }; digest: string; signature: string;
+};
+export type Signer = { public_key: string; sign(message: Buffer): string };
+export const CRITERIA_SCHEMA: string;
+export const CRITERIA_DOMAIN: string;
+export const GATES: Record<Gate, string>;
+export const SERVICES: Record<string, string>;
+export const SEVERITIES: string[];
+export const CHECKS: Record<string, { observes: string; needs?: string; params?: Record<string, string[] | null> }>;
+export const OPS: Record<string, (a: unknown, b: unknown) => boolean>;
+export const H64: RegExp;
+export const KEY: RegExp;
+export const TREE: RegExp;
+export class AcceptanceError extends Error { problems: string[]; constructor(problems: string | string[]); }
+export function isTime(v: unknown): boolean;
+export function before(a: string, b: string): boolean;
+export function canonical(v: unknown): string;
+export function sha256(data: string | Buffer): string;
+export function signerFromPem(pem: string | Buffer): Signer;
+export function signedMessage(domain: string, digest: string): Buffer;
+export function digestOf(doc: object): string;
+export function sealDoc<T extends object>(domain: string, body: T, signer: Signer): T & { signer: { public_key: string }; digest: string; signature: string };
+export function docProblems(domain: string, schema: string, doc: unknown, trust?: string[] | null): string[];
+export function criteriaProblems(c: unknown): string[];
+export function sealCriteria(body: object, signer: Signer): string;
+export function readCriteria(bytes: string | Buffer, trust: string[], now?: string | null): { criteria: Criteria; sha256: string };
+export function approvedConfig(criteria: Criteria, path: string, hash: string): ApprovedConfig | null;
+export function criteriaFor(criteria: Criteria, tool: string): Criterion[];

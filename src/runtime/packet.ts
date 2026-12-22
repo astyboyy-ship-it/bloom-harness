@@ -3,7 +3,7 @@ import { canonicalize, HEX64, hashOf } from "../canonical.ts";
 import { agilityProblems, type Pin } from "../agility.ts";
 import { DOMAIN, isPublicKey, isSignature, verifySignature } from "../keys.ts";
 import { parseJsonl } from "../sinks.ts";
-import { CODE_TEXT, HALTS, HARD, replay, summarize, watchBroken, type ActionRecord, type Budgets, type Replay, type Summary, type Watch } from "./decide.ts";
+import { CODE_TEXT, HALTS, HARD, replay, summarize, watchBroken, type ActionRecord, type BoundaryCheckRecord, type Budgets, type CriteriaRef, type Replay, type Summary, type Watch, type WorkspaceChanges } from "./decide.ts";
 import { BOUNDARY_PROOF_SCHEMA, type BoundaryBinding } from "./policy.ts";
 import { TOOL, TRACE } from "./session.ts";
 
@@ -19,7 +19,11 @@ export type Proof = Summary & {
   schema: typeof PROOF_SCHEMA;
   tool: { name: string; version: string };
   issued_at: string;
-  session: { id: string; started_at: string; closed_at: string | null; close_reason: string | null; exit_code: number | null; watch: Watch | null };
+  /** The optional facts are absent from proofs made before them, which verify unchanged. */
+  session: {
+    id: string; started_at: string; closed_at: string | null; close_reason: string | null; exit_code: number | null; watch: Watch | null;
+    decision_point?: "service"; criteria?: CriteriaRef; boundary_checks?: BoundaryChecks; workspace?: WorkspaceChanges;
+  };
   policy: { path: string; digests: string[]; boundary: BoundaryBinding | null };
   budgets: Budgets;
   trace: { file: typeof TRACE; records: number; head: string };
@@ -33,6 +37,8 @@ export type Proof = Summary & {
   signature: string;
   cosignatures?: string[];
 };
+/** Bloom Boundary's re-checks during the session: how many, whether the last was at the close, and each that did not pass. */
+export type BoundaryChecks = { made: number; at_close: boolean; failed: Pick<BoundaryCheckRecord, "when" | "result" | "findings">[] };
 export type ProofBody = Omit<Proof, "artifacts" | "digest" | "signature" | "cosignatures">;
 
 const sha256 = (s: string | Buffer): string => createHash("sha256").update(s).digest("hex");
@@ -45,7 +51,13 @@ export function facts(rp: Replay): Omit<ProofBody, "schema" | "tool" | "issued_a
   const close = rp.close;
   const sum: Summary = close ? { verdict: close.verdict, usage: close.usage, counts: close.counts, ...(close.outcomes ? { outcomes: close.outcomes } : {}) } : summarize(st, false);
   return {
-    session: { id: start.session_id, started_at: start.at, closed_at: close?.at ?? null, close_reason: close?.reason ?? null, exit_code: close?.exit_code ?? null, watch: close?.watch ?? null },
+    session: {
+      id: start.session_id, started_at: start.at, closed_at: close?.at ?? null, close_reason: close?.reason ?? null, exit_code: close?.exit_code ?? null, watch: close?.watch ?? null,
+      ...(start.decision_point ? { decision_point: start.decision_point } : {}),
+      ...(start.criteria ? { criteria: start.criteria } : {}),
+      ...(st.checks.length ? { boundary_checks: { made: st.checks.length, at_close: st.checks.at(-1)?.when === "close", failed: st.checks.filter((c) => c.result !== "PASS") } } : {}),
+      ...(close?.workspace ? { workspace: close.workspace } : {}),
+    },
     policy: { path: start.policy.path, digests: st.policies, boundary: start.policy.boundary },
     budgets: start.budgets,
     ...sum,
@@ -53,11 +65,25 @@ export function facts(rp: Replay): Omit<ProofBody, "schema" | "tool" | "issued_a
 }
 
 /** What `run` saw from outside the agent, in one sentence. */
-function watchLine(w: Watch | null): string {
+function watchLine(w: Watch | null, service: boolean): string {
   if (!w) return "No watch result: the session was not closed by `bloom-harness run`.";
+  if (!watchBroken(w) && service) return "While the session was open, the decision service watched the hook and MCP configuration, the git hooks, the auto-run files and its own trace: none of them changed out of band.";
   if (!watchBroken(w)) return "While the agent ran, `bloom-harness run` watched the hook and MCP configuration, the git hooks and the trace from outside it: none of them changed out of band.";
   const what = [...w.changed.map((c) => `\`${c}\``), ...(w.trace === "rewritten" ? ["trace records already written"] : [])].join(", ");
   return `**Changed outside the inspected tool calls: ${what}.** A tool call that names these paths is always blocked, so the change came from somewhere the hook cannot see: a script an approved command ran, a process it started, or another process.`;
+}
+
+/** What newer sessions add to the packet: where calls were decided, under which criteria, and the Boundary re-checks. */
+function sessionLines(p: ProofBody): string[] {
+  const { decision_point, criteria, boundary_checks: k, workspace: w } = p.session;
+  const L: string[] = [];
+  if (criteria) L.push(`Acceptance criteria: \`${criteria.id}\` version ${criteria.version}, sha256 \`${criteria.sha256}\`.`);
+  if (decision_point) L.push("Decision point: a separate service (`bloom-harness serve`). It held the policy, the trace and the signing key; the agent's side only sent each call and got an answer.");
+  if (p.policy.boundary?.rechecked === false) L.push("**The workspace was not checked against the Boundary lock when the session started (`--no-boundary-recheck`).**");
+  if (k) L.push(`Bloom Boundary was run again ${k.made} time(s) during the session, strict and against the signed lock: ${k.failed.length ? `**${k.failed.length} did not pass.**` : "every check passed."}${k.at_close ? "" : " There was no check at the close."}`);
+  for (const f of k?.failed ?? []) L.push(`- ${f.when}, ${f.result}: ${f.findings.map((x) => `\`${x.code}\` ${cell(x.subject)}`).join("; ")}`);
+  if (w) L.push("error" in w ? `Workspace changes: not known (${w.error}).` : `Workspace changes between start and close: ${w.changed.length} of ${w.files} files${w.changed.length ? ` (${w.changed.slice(0, 20).map((c) => `\`${cell(c)}\``).join(", ")}${w.changed.length > 20 ? ", ..." : ""})` : ""}. \`.git\` and \`node_modules\` are not listed.`);
+  return L.flatMap((l) => (l.startsWith("- ") ? [l] : ["", l]));
 }
 
 const ms = (n: number): string => (n < 1_000 ? `${n} ms` : n < 60_000 ? `${(n / 1_000).toFixed(1)} s` : `${(n / 60_000).toFixed(1)} min`);
@@ -83,8 +109,9 @@ export function renderPacket(p: ProofBody, actions: ActionRecord[]): string {
     "",
     `Policy \`${p.policy.path}\`, digest \`${p.policy.digests[0]}\`${p.policy.digests.length > 1 ? `, changed ${p.policy.digests.length - 1} time(s) during the session (each version is in the trace)` : ""}.`,
     p.policy.boundary ? `Bound to the Boundary proof \`${p.policy.boundary.digest}\` (posture PASS, issued ${p.policy.boundary.issued_at}, signed by \`${p.policy.boundary.signer}\`): this run enforced the policy that proof signed.` : "Not bound to a Boundary proof.",
+    ...sessionLines(p),
     "",
-    watchLine(p.session.watch),
+    watchLine(p.session.watch, p.session.decision_point === "service"),
     "",
     "## Decisions",
     "",

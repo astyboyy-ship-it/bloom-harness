@@ -11,9 +11,17 @@ export const USAGE = `bloom-harness: a gate at the tool-call boundary of agent a
 
 Runtime boundary: a policy-bound session around an agent, decided per tool call, signed at the end.
   bloom-harness run [options] -- <agent command> [args...]   start a session, run the agent in it, close it
-  bloom-harness check-action [--session <dir>] [--json]      the PreToolUse hook: one call on stdin; exit 0 leaves
-                                                              it to the normal permission flow, exit 2 blocks it
-  bloom-harness record-outcome [--session <dir>]             the PostToolUse, PostToolUseFailure and
+  bloom-harness serve --listen <host:port> --workspace <dir> --policy <file> --session <dir> --key <pem>
+      --boundary-proof <file> --boundary-trust <key> [--check-every <30s>] [options]
+                                                              the decision point as a separate service, outside the
+                                                              agent's container: it holds the policy, trace and key
+  bloom-harness stop --session <dir>                         ends a service's session and waits for its verdict
+  bloom-harness check-action [--session <dir> | --remote <host:port>] [--json]
+                                                              the PreToolUse hook: one call on stdin; exit 0 leaves
+                                                              it to the normal permission flow, exit 2 blocks it.
+                                                              --remote asks a service; any doubt is a block
+  bloom-harness record-outcome [--session <dir> | --remote <host:port>]
+                                                              the PostToolUse, PostToolUseFailure and
                                                               PermissionRequest hook: what happened to an allowed
                                                               call (executed, failed, host denied); always exits 0
   bloom-harness approval --tool <name> (--command <text> | --input <json>) [--cwd <dir>] [--policy <file>] [--json]
@@ -25,7 +33,8 @@ Runtime boundary: a policy-bound session around an agent, decided per tool call,
                                                               sign the session: RUNTIME_EXECUTION_PACKET.md,
                                                               harness-proof.json and a copy of trace.jsonl
   bloom-harness verify <harness-proof.json> --trust <key> [--trust-pq <ALG:key>]
-                                                              offline: signature, pinned key, files, chain, verdict
+                                                              offline: signature, pinned key, files, chain, verdict;
+                                                              also reads a start-decision.json
   bloom-harness keygen --out <file.pem> [--pq <ALG>]         an Ed25519 key (bloom-boundary keygen keys work too);
                                                               --pq ML-DSA-65 also writes <file>.pq.pem and prints its pin
 
@@ -35,16 +44,28 @@ is refused as a downgrade. Needs Node 24.7 or later (OpenSSL 3.5); older Node re
 half-check them.
   bloom-harness demo runtime [--out ./harness-runtime-demo]  a scripted agent under the boundary, signed, checked
 
-Options for run:
+Options for run and serve:
   --policy <file>            bloom-boundary-policy/1 (default ./bloom.policy.json). No policy, no session.
   --boundary-proof <file>    bind to a signed bloom-boundary proof: it must name this exact policy and record PASS
   --boundary-trust <key>     the Ed25519 public key that proof must be signed by
   --boundary-trust-pq <ALG:key>  that signer's pinned post-quantum key (the proof must carry its cosignature)
-  --session <dir>            inside the workspace (default ./.bloom-harness/session); must be new or empty
+                             Boundary is then run again, strict and against that lock, before the agent starts and
+                             before the session closes. Anything but PASS: nothing starts, or the session is halted
+  --boundary-bin <file>      Bloom Boundary's bin/boundary.mjs (default: a checkout beside this one)
+  --no-boundary-recheck      run only: start without checking the workspace again; the trace and the packet say so
+  --key <file.pem>           sign start-decision.json, whether the session starts or not (required by serve)
+  --start-decision <file>    where to write it (default: beside the session folder)
+  --criteria <file>          the auditor's signed acceptance criteria (bloom-acceptance/1), with --criteria-trust <key>,
+                             the auditor's public key. The Boundary proof must have been made under the same file
+  --session <dir>            inside the workspace (default ./.bloom-harness/session); must be new or empty. For serve,
+                             outside the workspace, like the policy, the key, the lock and the criteria
   --max-calls <n> (200)   --max-cost <units> (500)   --max-wall <90s|30m|2h> (30m)
   --max-repeats <n> (5)   --max-blocks <n> (5): blocked calls in a row that open the circuit
 
-Exit codes: 0 pass, allowed or verified; 1 blocked, halted or not verified; 2 usage, policy or session error,
+packet and verify take --criteria and --criteria-trust too, and --results <dir>: one signed EvaluationResult per
+harness.* criterion, which verify works out again. verify --criteria-sha256 <hex> compares the SHA-256 alone.
+
+Exit codes: 0 pass, allowed or verified; 1 blocked, refused, halted or not verified; 2 usage, policy or session error,
 and every check-action block (2 is the code that blocks a Claude Code hook); 4 the leak firewall stopped a write.
 
 Mandate kernel: a principal-signed mandate, clamps on every call, signed receipts.
@@ -66,7 +87,7 @@ export type Io = { stdout: (s: string) => void; stderr: (s: string) => void; cwd
 /** Commands of the runtime boundary (src/runtime): everything except the mandate kernel's verify and demo. */
 const isRuntime = (argv: string[]): boolean => {
   const [cmd, first] = argv;
-  return ["run", "check-action", "record-outcome", "approval", "audit", "packet", "keygen"].includes(cmd ?? "") || (cmd === "verify" && first !== undefined && !first.startsWith("--")) || (cmd === "demo" && first === "runtime");
+  return ["run", "serve", "stop", "check-action", "record-outcome", "approval", "audit", "packet", "keygen"].includes(cmd ?? "") || (cmd === "verify" && first !== undefined && !first.startsWith("--")) || (cmd === "demo" && first === "runtime");
 };
 
 class UsageError extends Error {}

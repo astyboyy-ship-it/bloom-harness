@@ -162,14 +162,14 @@ export const isLoopback = (host: string): boolean => host === "localhost" || hos
 export const BOUNDARY_PROOF_SCHEMA = "bloom-boundary-proof/1";
 export const BOUNDARY_DOMAIN = "BLOOM-BOUNDARY-PROOF-v1";
 /** What the runtime binds from a signed posture proof: which proof, who signed it, and the policy it signed. */
-export type BoundaryBinding = { digest: string; signer: string; gate: "PASS"; policy_sha256: string; issued_at: string };
+export type BoundaryBinding = { digest: string; signer: string; gate: "PASS"; policy_sha256: string; issued_at: string; /** Only when `run` was told to skip the re-check. */ rechecked?: false };
 
 /**
  * Binds a session to a `boundary-proof.json`: the proof must be intact, signed under Boundary's own domain by a
  * pinned key, record a PASS posture, and name the very policy this run enforces. Anything else refuses the run.
  * It checks the signed content, not the packet beside it: `bloom-boundary verify` is the full check of a proof.
  */
-export function bindBoundaryProof(doc: unknown, trust: string[], policySha: string, pins: Map<string, Pin> = new Map()): BoundaryBinding {
+export function bindBoundaryProof(doc: unknown, trust: string[], policySha: string, pins: Map<string, Pin> = new Map(), criteriaSha: string | null = null): BoundaryBinding {
   const p: string[] = [];
   if (!isObj(doc) || doc.schema !== BOUNDARY_PROOF_SCHEMA) throw new PolicyError([`not a ${BOUNDARY_PROOF_SCHEMA} file`], "the Boundary proof");
   const signer = isObj(doc.signer) && isPublicKey(doc.signer.public_key) ? doc.signer.public_key : null;
@@ -186,6 +186,8 @@ export function bindBoundaryProof(doc: unknown, trust: string[], policySha: stri
   if (drift) p.push("the policy this run would enforce is not the policy the proof signed (its digest differs)");
   const gate = isObj(doc.gate) ? doc.gate.result : undefined;
   if (gate !== "PASS") p.push(`the posture check recorded ${String(gate)}, not PASS`);
+  const under = isObj(doc.criteria) ? doc.criteria.sha256 : null;
+  if (criteriaSha && under !== criteriaSha) p.push(`the proof was made under ${under ? "other acceptance criteria" : "no acceptance criteria"}: lock again with bloom-boundary packet --criteria`);
   if (p.length) throw new PolicyError(p, "the Boundary proof", drift ? DRIFT_HINT(pol.sha256, policySha) : null);
   return { digest: digest as string, signer: signer as string, gate: "PASS", policy_sha256: policySha, issued_at: String(doc.issued_at) };
 }

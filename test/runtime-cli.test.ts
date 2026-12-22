@@ -176,12 +176,13 @@ test("run binds to a signed Boundary proof of this exact policy, and refuses any
   const bind = (doc: object, trust = KEY.pub) => {
     writeFileSync(join(ws, "boundary-proof.json"), JSON.stringify(doc));
     rmSync(join(ws, ".bloom-harness"), { recursive: true, force: true });
-    return cli(["run", "--boundary-proof", "boundary-proof.json", "--boundary-trust", trust, "--", process.execPath, "-e", ""], ws);
+    return cli(["run", "--no-boundary-recheck", "--boundary-proof", "boundary-proof.json", "--boundary-trust", trust, "--", process.execPath, "-e", ""], ws);
   };
   const ok = bind(boundaryProof(p, KEY.file));
   assert.equal(ok.status, 0, ok.stderr);
   assert.match(ok.stderr, /bound to the Boundary proof/);
   assert.equal((traceOf(join(ws, ".bloom-harness", "session"))[0] as { policy: { boundary: { gate: string } } }).policy.boundary.gate, "PASS");
+  assert.equal((traceOf(join(ws, ".bloom-harness", "session"))[0] as { policy: { boundary: { rechecked?: boolean } } }).policy.boundary.rechecked, false, "the trace says the workspace was not checked again");
   const stale = bind(boundaryProof(policyOf({ trusted_hosts: ["evil.example"] }), KEY.file)).stderr;
   assert.match(stale, /not the policy the proof signed/);
   assert.match(stale, /The policy changed after bloom-boundary signed it \(the proof names [0-9a-f]{12}…, the policy is now [0-9a-f]{12}…\)\. Re-run bloom-boundary packet on this policy/);
@@ -434,7 +435,7 @@ test("run: a permission rule Claude Code saves and a policy approval a person ad
   const r = cli(["run", "--", process.execPath, "-e", script], ws);
   assert.equal(r.status, 0, r.stderr + r.stdout);
   assert.match(r.stdout, /: PASS\n/);
-  assert.match(r.stdout, /Watch: hook and MCP config, git hooks and the trace unchanged/);
+  assert.match(r.stdout, /Watch: hook and MCP config, git hooks, auto-run files and the trace unchanged/);
   assert.equal(existsSync(join(ws, ".bloom-harness", "session", "session.json")), false, "the chained start record is the only layout");
 });
 

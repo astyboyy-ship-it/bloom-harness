@@ -15,6 +15,8 @@ export const DOMAIN = {
   outcome: "BLOOM-HARNESS-OUTCOME-v1",
   /** A signed runtime session: harness-proof.json. Distinct from Boundary's and Gate's proof domains. */
   proof: "BLOOM-HARNESS-PROOF-v1",
+  /** Whether a session may start on the workspace as it is: start-decision.json. */
+  start: "BLOOM-HARNESS-START-v1",
 } as const;
 export type Domain = (typeof DOMAIN)[keyof typeof DOMAIN];
 

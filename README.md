@@ -91,6 +91,66 @@ then packeted and verified.
 posture check. The proof must be intact, signed by that key under Boundary's domain, record PASS, and name the
 digest of this exact policy. Otherwise the session does not start.
 
+A proof says what the workspace was when it was signed. So `run` also runs Bloom Boundary again, strict and against
+that proof as the lock, before the agent starts and before the session closes:
+
+- **At the start,** drift since the lock, or a high finding nobody approved (a hook, a folder-open task, a Cursor
+  rule), means the agent is not started. With `--key`, the answer is signed either way: `start-decision.json`.
+- **At the end,** anything but PASS halts the session as `CONFIG_DRIFT`. No approval lifts it.
+
+A check that cannot be completed counts as a failure. Boundary is found in a checkout beside this one, or with
+`--boundary-bin`. `--no-boundary-recheck` starts without the check, and the trace and the packet say so.
+
+### The decision service: `serve`
+
+Under `run`, the hook decides as the agent's own OS user, on the agent's machine. `serve` moves the decision out:
+
+```sh
+# in the controls container
+bloom-harness serve --listen 0.0.0.0:7070 --workspace /workspace --policy /controls/bloom.policy.json \
+  --session /controls/session --key /controls/controls.pem \
+  --boundary-proof /controls/lock/boundary-proof.json --boundary-trust <key>
+# in the agent's container, as the PreToolUse hook
+bloom-harness check-action --remote controls:7070
+# in the controls container, when the agent has finished
+bloom-harness stop --session /controls/session
+bloom-harness packet --session /controls/session --key /controls/controls.pem
+```
+
+- **The service holds everything that decides:** the policy, the session's taint and budgets, the trace and the key.
+  It refuses to start if any of them is inside the workspace. Mount the workspace read-only, at the same path.
+- **The hook is a thin client.** It reads no policy and holds no key. No answer, a late one, or anything that is
+  not exactly a recorded allow is a block (exit 2).
+- **Every entry is numbered and holds the hash of the one before it.** `packet` and `verify` refuse a trace with a
+  missing, repeated or reordered entry.
+- **Runtime drift.** Boundary runs at the start, every `--check-every` (30 s), on a call that touches a config path
+  and before the close; the watched files are looked at every second and on every call. The first failure halts the
+  session as `CONFIG_DRIFT`. No call is decided while a check is running.
+- **The close record lists the workspace files that changed,** so a change that no allowed write names can be told.
+
+The traffic is plain http and carries tool inputs: use an internal network that only these two containers share.
+
+### Under an auditor's acceptance criteria
+
+With `--criteria <file> --criteria-trust <auditor's key>`, `run` and `serve` read a `bloom-acceptance/1` file that the
+auditor signed before the work, and write its SHA-256 into the first record of the trace. The Boundary lock must have
+been made under the same file, and hooks and auto-run files are then approved only there. `packet --results <dir>`
+signs one `bloom-evaluation-result/1` file per `harness.*` criterion:
+
+| Check | Observes |
+|---|---|
+| `harness.verdict` | the session's verdict |
+| `harness.blocked_calls` | calls blocked with one code, or `ANY` |
+| `harness.usage` | `calls`, `cost` or `wall_ms` used |
+| `harness.decision_point` | `service` or `local` |
+| `harness.config_drift` | Boundary checks during the session that did not pass |
+| `harness.unexplained_changes` | changed files that no allowed write names (a decision service only) |
+
+A criterion with nothing to observe is `NOT_EVALUATED`, never `PASS`. That includes `harness.unexplained_changes` once
+a shell call was allowed and files changed: the shell names no file, so nothing can be said. `verify --criteria ...
+--results <dir>` works each result out again, and refuses a proof made under other criteria or outside their dates.
+The file's fields are described in Bloom Gate's `docs/criteria.md`.
+
 ### What it decides
 
 Every call is classified from the hook payload: its capabilities (Boundary's `read`, `write`, `egress`, `exec`,
@@ -106,11 +166,12 @@ the policy and the session so far.
 | `WRITE_OUTSIDE_WORKSPACE` | a write outside the workspace, links resolved | per call |
 | `UNDECLARED_SERVER`, `UNKNOWN_TOOL`, `SPEND_UNAPPROVED` | an MCP server the policy does not declare; a tool the harness does not know; spending | per call |
 | `DENIED_CAPABILITY` | a capability in `deny_capabilities` | never: deny wins over any approval |
-| `PROTECTED_PATH` | touching `.claude/`, `.git/`, `.mcp.json`, `.cursor/`, `.vscode/mcp.json`, the policy or the session | never |
+| `PROTECTED_PATH` | touching `.claude/`, `.git/`, `.mcp.json`, `.cursor/`, `.cursorrules`, `.vscode/mcp.json`, `.vscode/tasks.json`, `.github/workflows/`, `.github/actions/`, the policy or the session | never |
 | `CREDENTIAL_IN_INPUT` | a credential's shape anywhere in the tool input (a token in a command or in file content) | never |
 | `LOOP_REPEAT` | the same call made `--max-repeats` times (default 5) in the last 20 | never |
 | `BUDGET_CALLS`, `BUDGET_COST`, `BUDGET_WALL` | the call, cost or wall-clock budget is spent; halts the session | never |
 | `CIRCUIT_OPEN` | `--max-blocks` blocked calls in a row (default 5); halts the session | never |
+| `CONFIG_DRIFT` | in a session bound to a Boundary proof, a re-check did not pass or could not be completed; halts the session | never |
 
 **Approvals** reuse the policy's own `approvals` list, unchanged. Each entry approves one code for one exact
 call: `{"code": "EXEC_UNAPPROVED", "subject": "Bash", "digest": "<that exact call>", "reason": "..."}`, with
@@ -206,6 +267,8 @@ other process does. `run` is the agent's parent, so it watches two things the ag
 - **The boundary's own configuration**:
   - in Claude Code settings: the hooks, `disableAllHooks` and the MCP server switches;
   - `.mcp.json`, `.cursor/mcp.json`, `.cursor/hooks.json` and `.vscode/mcp.json`;
+  - files that act by themselves: `.vscode/tasks.json`, `.cursorrules`, `.cursor/rules/`, `.github/workflows/` and
+    `.github/actions/`;
   - the git hooks;
   - the git config keys that run code (`core.hooksPath`, `core.fsmonitor`, `core.sshCommand`).
 
@@ -234,6 +297,8 @@ agent's turn, it cannot undo a side effect, and a Stop hook that fails closed ke
 | The trace cannot be written, or the session lock is held for 5 s | blocked |
 | The harness cannot load, throws, or hits a closed pipe | exit 2 from the entry point; with `onFailure: "block"`, a hard crash or a timeout blocks too |
 | A budget is spent, or the circuit opens | the session is halted: every later call blocked |
+| Boundary, run again against the lock, does not pass, cannot be found or gives no clear answer | at the start: nothing starts; during the session: halted as `CONFIG_DRIFT` |
+| `check-action --remote`: no answer, a late one, or one that is not exactly a recorded allow | blocked |
 | The boundary's configuration or the trace changes out of band | `run` stops the agent; the session closes `TAMPERED` |
 
 `--json` (for scripts and the demo) writes `harness_decision`. That is never one of the keys Claude Code reads from
@@ -293,6 +358,13 @@ does not verify, and a key inside the output folder.
   install, ...) and URLs; secrets from file names and variable names. A shell call is blocked unless approved in
   any case, so the heuristic only adds codes. Once approved, the command can do whatever it does, and the
   subprocesses it starts are not seen.
+- **Under `run`, one machine and one OS user is still the old limit.** The hook, the policy, the trace and the agent
+  share an account. Only `serve`, in a container the agent cannot reach into, changes that.
+- **The service decides the calls it is sent.** An agent process that skips its hook is not decided, and the outcomes
+  it reports are its own word. Outside this tool, hold the hook settings read-only and allow no other network; inside
+  it, `harness.unexplained_changes` shows files that no allowed call wrote.
+- **A change made and undone between two checks is not seen:** a second for the watched files, `--check-every` for
+  what only Boundary reads. Files in `.git` and `node_modules` are not in the list of changed files.
 - **The hook sees what Claude Code routes through it.** What a process outside the agent's tools does is seen
   only where the watch looks: the boundary's configuration and the trace. Other files it changes are not.
 - **Classification is attested, not recomputed.** Raw inputs are not recorded, so `verify` recomputes each
@@ -517,10 +589,10 @@ npm test            # node --test: unit, invariant, failure-case, end-to-end CLI
 Node 22.18 or newer runs the TypeScript directly; `typescript` and `@types/node` are dev dependencies only. CI
 runs typecheck, tests and both demos on Linux, macOS and Windows, on Node 22.18 and 24.
 
-At version 0.3.0 the suite has 112 tests. With bloom-exchange, bloom-boundary and bloom-gate checked out
-beside it, all of them pass on Linux and macOS. On Windows, one test skips: it checks that leftover processes are
-stopped, which needs POSIX process groups. CI has none of the sibling checkouts, so the 5 conformance tests also
-skip there. `test/fixtures/packet-0.2.0/` is a packet made by 0.2.0, and it must keep verifying. `.gitattributes`
+The suite has 150 tests. On Windows, with bloom-boundary and bloom-gate checked out beside it, 148 pass and 2 skip:
+one needs bloom-exchange, and one checks that leftover processes are stopped, which needs POSIX process groups. The
+14 tests that run Bloom Boundary for real skip where it is not checked out beside this repository, as in CI, and so do
+the conformance tests. `test/fixtures/packet-0.2.0/` is a packet made by 0.2.0, and it must keep verifying. `.gitattributes`
 keeps Git from changing its bytes.
 
 Layout:
@@ -528,6 +600,7 @@ Layout:
 ```
 src/
   canonical.ts, keys.ts   canonical JSON, hashing and Ed25519 (see Encoding)
+  acceptance.cjs, evaluation.cjs  the auditor's criteria and EvaluationResults: the same bytes in every Bloom tool
   action.ts               the action and what the harness records of it
   mandate.ts              terms, validation, issue and verify
   approval.ts             human decisions bound to one action
@@ -549,6 +622,11 @@ src/
     outcomes.ts           what happened to an allowed call after the decision, and the outcome counts
     watch.ts              what run watches from outside the agent: the boundary's configuration and the trace
     packet.ts             the packet, harness-proof.json and the offline verifier
-    commands.ts           run, check-action, audit, packet, verify, keygen
+    start.ts, boundary.ts  what happens before a session: the policy, the lock, the criteria, Boundary run again
+    hook.ts               check-action and record-outcome: one call decided and recorded
+    service.ts, remote.ts  the decision service, and the hook as its client
+    close.ts              the last look and the close record, for run and serve
+    criteria.ts           the auditor's criteria and what each harness.* check observes
+    commands.ts, args.ts  run, approval, audit, packet, verify, keygen, and their options
     demo.ts, demo-agent.ts  `bloom-harness demo runtime`
 ```

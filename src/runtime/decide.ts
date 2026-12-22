@@ -14,7 +14,7 @@ export const HARD = ["DENIED_CAPABILITY", "PROTECTED_PATH", "CREDENTIAL_IN_INPUT
 /** Block unless the policy's approvals name this code, this subject and this action's digest. */
 export const APPROVABLE = ["EXEC_UNAPPROVED", "SECRET_ACCESS", "EGRESS_UNDECLARED", "TOXIC_CHAIN", "WRITE_OUTSIDE_WORKSPACE", "UNDECLARED_SERVER", "UNKNOWN_TOOL", "SPEND_UNAPPROVED"] as const;
 /** End the session: every later call is blocked. */
-export const HALTS = ["BUDGET_CALLS", "BUDGET_COST", "BUDGET_WALL", "CIRCUIT_OPEN"] as const;
+export const HALTS = ["BUDGET_CALLS", "BUDGET_COST", "BUDGET_WALL", "CIRCUIT_OPEN", "CONFIG_DRIFT"] as const;
 /** Fail-closed errors the hook could still record: the call is blocked because it could not be decided. */
 export const ERRORS = ["INPUT_ERROR", "POLICY_ERROR"] as const;
 
@@ -35,6 +35,7 @@ export const CODE_TEXT: Record<string, string> = {
   BUDGET_COST: "the cost budget is spent",
   BUDGET_WALL: "the wall-clock budget is spent",
   CIRCUIT_OPEN: "too many blocked calls in a row",
+  CONFIG_DRIFT: "the agent's configuration no longer passes against the signed Boundary lock, or could not be checked",
   INPUT_ERROR: "the hook input could not be read",
   POLICY_ERROR: "the policy could not be loaded, or is not the one the session is bound to",
 };
@@ -68,32 +69,49 @@ type Base = { seq: number; prev: string; at: string; hash: string };
 /**
  * The start record is the session's only layout file: `root` is the workspace, relative to the session folder,
  * and `policy.path` the policy, relative to the workspace. check-action reads both from here, inside the chain,
- * so neither can be redirected without rewriting the trace (which `run` watches).
+ * so neither can be redirected without rewriting the trace (which `run` watches). In a decision service's session
+ * (`serve`, `decision_point`) the session and the policy are outside the workspace: `root` is null, and `policy.path`
+ * is only the policy's file name.
  */
 export type StartRecord = Base & {
   kind: "start";
   session_id: string;
   tool: { name: string; version: string };
-  root: string;
+  root: string | null;
   policy: { path: string; digest: string; content: Policy; boundary: BoundaryBinding | null };
   budgets: Budgets;
   /** Set by sessions from 0.3.0 on: allowed calls get outcome records. Absent in older traces, which verify as before. */
   outcomes?: true;
+  /** Set by `serve`: decided outside the agent's container. Absent: by a hook running as the agent's own OS user. */
+  decision_point?: "service";
+  /** The auditor's acceptance criteria the session ran under (--criteria), by the SHA-256 of the file. */
+  criteria?: CriteriaRef;
 };
+export type CriteriaRef = { id: string; version: number; sha256: string };
 export type PolicyRecord = Base & { kind: "policy"; digest: string; content: Policy };
 /** `call_ref`, in sessions that record outcomes: the digest of Claude Code's tool_use_id, or null when there was none. */
 export type ActionRecord = Base & { kind: "action"; action: RuntimeAction; call_ref?: string | null } & Decision;
 /** What happened to an allowed call after the decision (see outcomes.ts). Never a raw output: an error is a digest. */
 export type OutcomeRecord = Base & { kind: "outcome"; for_seq: number; event: OutcomeEvent; status: OutcomeStatus; duration_ms: number | null; error_digest: string | null };
-export const CLOSE_REASONS = ["exit", "wall_clock", "signal", "spawn_error", "tampered"] as const;
+/**
+ * Bloom Boundary run again, strict and against the signed lock, during a session bound to one: at its start, every
+ * `--check-every`, on a call that touches a config path, and before it closes. `watch` is the harness's own look at
+ * the watched files. Anything but PASS halts the session as CONFIG_DRIFT, and no approval lifts it.
+ */
+export const CHECK_WHEN = ["start", "interval", "config_call", "watch", "close"] as const;
+export type BoundaryCheck = { result: "PASS" | "BLOCKED" | "ERROR"; findings: { code: string; subject: string }[] };
+export type BoundaryCheckRecord = Base & { kind: "boundary_check"; when: (typeof CHECK_WHEN)[number] } & BoundaryCheck;
+export const CLOSE_REASONS = ["exit", "wall_clock", "signal", "spawn_error", "tampered", "stopped"] as const;
+/** What a decision service saw change in the workspace between its start and its close, or why it could not tell. */
+export type WorkspaceChanges = { files: number; changed: string[] } | { error: string };
 /**
  * What `run` saw from outside the agent: how many of the boundary's own configuration files it watched, which of
  * them changed during the session, and whether every trace record it had read was still there, byte for byte.
  */
 export type Watch = { files: number; changed: string[]; trace: "intact" | "rewritten" };
-export type CloseRecord = Base & { kind: "close"; reason: (typeof CLOSE_REASONS)[number]; exit_code: number | null; watch: Watch } & Summary;
+export type CloseRecord = Base & { kind: "close"; reason: (typeof CLOSE_REASONS)[number]; exit_code: number | null; watch: Watch; workspace?: WorkspaceChanges } & Summary;
 export const watchBroken = (w: Watch): boolean => w.changed.length > 0 || w.trace !== "intact";
-export type TraceRecord = StartRecord | PolicyRecord | ActionRecord | OutcomeRecord | CloseRecord;
+export type TraceRecord = StartRecord | PolicyRecord | ActionRecord | OutcomeRecord | BoundaryCheckRecord | CloseRecord;
 
 export type State = {
   started_at: string;
@@ -116,10 +134,11 @@ export type State = {
   by_code: Record<string, number>;
   /** Sessions that record outcomes: the seq of every allowed call, and the latest outcome of each. */
   outcomes: { allowed: number[]; status: Map<number, OutcomeStatus> } | null;
+  checks: Pick<BoundaryCheckRecord, "when" | "result" | "findings">[];
 };
 
 export function initState(start: StartRecord): State {
-  return { started_at: start.at, last_at: start.at, budgets: start.budgets, policy: start.policy.content, boundary: start.policy.boundary, policies: [start.policy.digest], calls: 0, cost: 0, private: false, untrusted: false, recent: [], consecutive: 0, halted: null, actions: 0, allowed: 0, blocked: 0, approved: 0, by_code: {}, outcomes: start.outcomes === true ? { allowed: [], status: new Map() } : null };
+  return { started_at: start.at, last_at: start.at, budgets: start.budgets, policy: start.policy.content, boundary: start.policy.boundary, policies: [start.policy.digest], calls: 0, cost: 0, private: false, untrusted: false, recent: [], consecutive: 0, halted: null, actions: 0, allowed: 0, blocked: 0, approved: 0, by_code: {}, outcomes: start.outcomes === true ? { allowed: [], status: new Map() } : null, checks: [] };
 }
 
 const block = (code: string): Decision => ({ decision: "block", findings: [{ code }], halt: code, cost: 0 });
@@ -251,6 +270,35 @@ function outcomeProblem(st: State, r: OutcomeRecord): string | null {
   return null;
 }
 
+const DIGEST = (v: unknown): boolean => typeof v === "string" && HEX64.test(v);
+function startProblems(r: StartRecord): string[] {
+  const p: string[] = [];
+  if (r.decision_point !== undefined && r.decision_point !== "service") p.push("decision_point: service when present");
+  if (r.decision_point === "service" ? r.root !== null : !relativeUp(r.root)) p.push(r.decision_point === "service" ? "root: null in a decision service's session" : "root: the workspace, as ../ steps up from the session folder");
+  if (r.outcomes !== undefined && r.outcomes !== true) p.push("outcomes: true when present");
+  if (r.criteria !== undefined && (!isObj(r.criteria) || typeof r.criteria.id !== "string" || !posInt(r.criteria.version) || !DIGEST(r.criteria.sha256))) p.push("criteria: the id, version and sha256 of a criteria file");
+  return p;
+}
+
+/** A Boundary check belongs to a bound session, and only a check that found nothing is a PASS. */
+function checkProblem(st: State, r: BoundaryCheckRecord): string | null {
+  if (!st.boundary) return "a Boundary check in a session that is not bound to a Boundary proof";
+  if (!(CHECK_WHEN as readonly string[]).includes(r.when) || !["PASS", "BLOCKED", "ERROR"].includes(r.result)) return "unknown Boundary check time or result";
+  if (!Array.isArray(r.findings) || !r.findings.every((f) => isObj(f) && typeof f.code === "string" && typeof f.subject === "string")) return "findings: a list of codes and subjects";
+  if ((r.result === "PASS") !== (r.findings.length === 0)) return `the check says ${r.result} with ${r.findings.length} finding(s)`;
+  return null;
+}
+export function applyCheck(s: State, r: Pick<BoundaryCheckRecord, "when" | "result" | "findings">): void {
+  s.checks.push({ when: r.when, result: r.result, findings: r.findings });
+  if (r.result !== "PASS") s.halted ??= "CONFIG_DRIFT";
+}
+
+function workspaceProblem(w: unknown): string | null {
+  if (w === undefined || (isObj(w) && typeof w.error === "string")) return null;
+  const c = isObj(w) ? w.changed : null;
+  return isObj(w) && Number.isSafeInteger(w.files) && Array.isArray(c) && c.every(relativePath) && canonicalize(c) === canonicalize([...new Set(c)].sort()) ? null : "workspace: the number of files and a sorted list of changed paths, or an error";
+}
+
 function actionProblems(a: unknown): string[] {
   if (!isObj(a)) return ["action: expected an object"];
   const p: string[] = [];
@@ -290,9 +338,8 @@ export function replay(records: unknown[]): Replay {
     if (i === 0) {
       if (r.kind !== "start") return problems.push(`${at}: the trace does not open with a start record`);
       const b = budgetProblems(r.budgets);
-      if (!relativeUp(r.root)) b.push("root: the workspace, as ../ steps up from the session folder");
+      b.push(...startProblems(r));
       if (!relativePath(r.policy?.path)) b.push("policy.path: a path inside the workspace");
-      if (r.outcomes !== undefined && r.outcomes !== true) b.push("outcomes: true when present");
       let digestOk = false;
       try {
         digestOk = policyDigest(parsePolicy(r.policy?.content)) === r.policy.digest;
@@ -332,10 +379,14 @@ export function replay(records: unknown[]): Replay {
       const op = outcomeProblem(st, r);
       if (op) return problems.push(`${at}: ${op}`);
       st.outcomes?.status.set(r.for_seq, r.status);
+    } else if (r.kind === "boundary_check") {
+      const cp = checkProblem(st, r);
+      if (cp) return problems.push(`${at}: ${cp}`);
+      applyCheck(st, r);
     } else if (r.kind === "close") {
       if (!(CLOSE_REASONS as readonly string[]).includes(r.reason)) problems.push(`${at}: unknown close reason`);
       if (r.reason === "wall_clock" && Date.parse(r.at) - Date.parse(st.started_at) < st.budgets.max_wall_ms) problems.push(`${at}: closed for the wall clock before the wall-clock budget was spent`);
-      const wp = watchProblems(r.watch);
+      const wp = watchProblems(r.watch) ?? workspaceProblem(r.workspace);
       if (wp) return problems.push(`${at}: ${wp}`);
       if (r.reason === "tampered" && !watchBroken(r.watch)) problems.push(`${at}: closed as tampered, but the watch records no change`);
       const sum = closeSummary(st, r.reason, r.at, r.watch);

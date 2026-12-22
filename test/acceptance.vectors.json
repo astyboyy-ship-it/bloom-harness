@@ -1,0 +1,507 @@
+{
+  "note": "The two SAMPLE keys are the SHA-256 of these public texts, for these tests only. Never trust them.",
+  "sample_auditor_key_text": "bloom SAMPLE auditor key: public, for tests only",
+  "sample_other_key_text": "bloom SAMPLE other key: public, for tests only",
+  "criteria": {
+    "schema": "bloom-acceptance/1",
+    "criteria_id": "SAMPLE-CRITERIA",
+    "version": 1,
+    "created_at": "2027-01-05T09:00:00Z",
+    "expires_at": "2027-12-31T00:00:00Z",
+    "scope": {
+      "system": "sample service",
+      "repo": "sample/repo",
+      "statement": "every change an untrusted generator proposes to this repository",
+      "out_of_scope": "production data"
+    },
+    "risk_tier": "high",
+    "contracts": [
+      {
+        "id": "REQ-1",
+        "title": "sample requirement",
+        "path": "contracts/req-1.md",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    ],
+    "approved_configs": [
+      {
+        "path": ".github/workflows/test.yml",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "reason": "reviewed by the auditor"
+      }
+    ],
+    "criteria": [
+      {
+        "id": "A-1",
+        "gate": "G2",
+        "service": 1,
+        "statement": "sample criterion A-1",
+        "check": "boundary.findings_at_or_above",
+        "params": {
+          "severity": "high"
+        },
+        "threshold": {
+          "op": "eq",
+          "value": 0
+        },
+        "severity": "blocking"
+      },
+      {
+        "id": "A-2",
+        "gate": "G3",
+        "service": 2,
+        "statement": "sample criterion A-2",
+        "check": "gate.verdict",
+        "threshold": {
+          "op": "eq",
+          "value": "PROVEN"
+        },
+        "severity": "blocking"
+      },
+      {
+        "id": "A-3",
+        "gate": "G4",
+        "service": 2,
+        "statement": "sample criterion A-3",
+        "check": "gate.tests_against_base",
+        "threshold": {
+          "op": "gte",
+          "value": 0
+        },
+        "severity": "blocking"
+      },
+      {
+        "id": "A-4",
+        "gate": "G4",
+        "service": 2,
+        "statement": "sample criterion A-4",
+        "check": "seal.verdict",
+        "threshold": {
+          "op": "eq",
+          "value": "SEALED"
+        },
+        "severity": "advisory"
+      },
+      {
+        "id": "A-5",
+        "gate": "G7",
+        "service": 3,
+        "statement": "sample criterion A-5",
+        "check": "harness.usage",
+        "params": {
+          "budget": "calls"
+        },
+        "threshold": {
+          "op": "lte",
+          "value": 50
+        },
+        "severity": "blocking"
+      },
+      {
+        "id": "A-6",
+        "gate": "G5",
+        "service": 2,
+        "statement": "sample criterion A-6",
+        "check": "record.approvals",
+        "params": {
+          "gate": "G5"
+        },
+        "threshold": {
+          "op": "gte",
+          "value": 1
+        },
+        "severity": "blocking"
+      }
+    ],
+    "approvals_required": [
+      {
+        "gate": "G5",
+        "role": "auditor"
+      }
+    ],
+    "overrides": {
+      "allowed": true,
+      "max_hours": 72
+    }
+  },
+  "digest": "76ff624c9502a7d1bee199a905b958f687c1f20fa5b3970e771b0db3aac14e79",
+  "signature": "QvUu62m0bJJzl0XrZR6PCLSJysPnxmIjkmkrPpPx1wHi7gyG3hWKxSr2aW1BQ0pI-Q4QNlC7XRjgelb4GTNSAg",
+  "criteria_sha256": "0a24cbee0f22a8577a7adff66758d645f937974ac3aebab27c6d4fda2389fb91",
+  "source_sha256": {
+    "acceptance.cjs": "668428143b4afa66be3ea2ad1bab0d907bb429efb52ed59dc8a8bc1678c809b4",
+    "evaluation.cjs": "8d7bc55c08e175051cf9126fd937497ce89b891e0b3a0ee8c4c8ec6510aee687"
+  },
+  "refused": [
+    {
+      "why": "an unknown field could hide a typo",
+      "set": {
+        "path": [
+          "criteria",
+          1,
+          "treshold"
+        ],
+        "value": 1
+      },
+      "want": "treshold: unknown field"
+    },
+    {
+      "why": "an unknown check",
+      "set": {
+        "path": [
+          "criteria",
+          1,
+          "check"
+        ],
+        "value": "gate.looks_fine"
+      },
+      "want": "is not one of"
+    },
+    {
+      "why": "an inherited name is not a check",
+      "set": {
+        "path": [
+          "criteria",
+          1,
+          "check"
+        ],
+        "value": "constructor"
+      },
+      "want": "is not one of"
+    },
+    {
+      "why": "a missing parameter",
+      "set": {
+        "path": [
+          "criteria",
+          0,
+          "params"
+        ],
+        "value": {}
+      },
+      "want": "params.severity"
+    },
+    {
+      "why": "a parameter outside its list",
+      "set": {
+        "path": [
+          "criteria",
+          0,
+          "params",
+          "severity"
+        ],
+        "value": "hihg"
+      },
+      "want": "params.severity: one of"
+    },
+    {
+      "why": "an unknown operator",
+      "set": {
+        "path": [
+          "criteria",
+          1,
+          "threshold",
+          "op"
+        ],
+        "value": "matches"
+      },
+      "want": "threshold: { \"op\""
+    },
+    {
+      "why": "a number compared with text",
+      "set": {
+        "path": [
+          "criteria",
+          2,
+          "threshold",
+          "value"
+        ],
+        "value": "0"
+      },
+      "want": "gte takes a number"
+    },
+    {
+      "why": "a missing threshold",
+      "set": {
+        "path": [
+          "criteria",
+          1,
+          "threshold"
+        ]
+      },
+      "want": "threshold"
+    },
+    {
+      "why": "an unknown gate",
+      "set": {
+        "path": [
+          "criteria",
+          1,
+          "gate"
+        ],
+        "value": "G9"
+      },
+      "want": "gate: G0 to G8"
+    },
+    {
+      "why": "an unknown service",
+      "set": {
+        "path": [
+          "criteria",
+          1,
+          "service"
+        ],
+        "value": 4
+      },
+      "want": "service: 1, 2 or 3"
+    },
+    {
+      "why": "two criteria with one id",
+      "set": {
+        "path": [
+          "criteria",
+          1,
+          "id"
+        ],
+        "value": "a-1"
+      },
+      "want": "used twice"
+    },
+    {
+      "why": "an id that is a path",
+      "set": {
+        "path": [
+          "criteria",
+          1,
+          "id"
+        ],
+        "value": "../x"
+      },
+      "want": ".id: letters"
+    },
+    {
+      "why": "no criteria at all",
+      "set": {
+        "path": [
+          "criteria"
+        ],
+        "value": []
+      },
+      "want": "at least one criterion"
+    },
+    {
+      "why": "an expiry before the start",
+      "set": {
+        "path": [
+          "expires_at"
+        ],
+        "value": "2026-01-01T00:00:00Z"
+      },
+      "want": "expires_at"
+    },
+    {
+      "why": "a month that does not exist",
+      "set": {
+        "path": [
+          "expires_at"
+        ],
+        "value": "2027-13-01T00:00:00Z"
+      },
+      "want": "expires_at"
+    },
+    {
+      "why": "no scope statement",
+      "set": {
+        "path": [
+          "scope",
+          "statement"
+        ],
+        "value": ""
+      },
+      "want": "$.scope"
+    },
+    {
+      "why": "no risk tier",
+      "set": {
+        "path": [
+          "risk_tier"
+        ]
+      },
+      "want": "$.risk_tier"
+    },
+    {
+      "why": "an approved path outside the repository",
+      "set": {
+        "path": [
+          "approved_configs",
+          0,
+          "path"
+        ],
+        "value": "../../etc/x"
+      },
+      "want": "approved_configs[0]"
+    },
+    {
+      "why": "an approved file with no reason",
+      "set": {
+        "path": [
+          "approved_configs",
+          0,
+          "reason"
+        ],
+        "value": ""
+      },
+      "want": "approved_configs[0]"
+    },
+    {
+      "why": "an approver role that does not exist",
+      "set": {
+        "path": [
+          "approvals_required",
+          0,
+          "role"
+        ],
+        "value": "controls"
+      },
+      "want": "approvals_required[0]"
+    },
+    {
+      "why": "overrides without a limit",
+      "set": {
+        "path": [
+          "overrides",
+          "max_hours"
+        ]
+      },
+      "want": "$.overrides"
+    }
+  ],
+  "results": [
+    {
+      "check": "gate.verdict",
+      "threshold": {
+        "op": "eq",
+        "value": "PROVEN"
+      },
+      "observed": "PROVEN",
+      "want": "PASS"
+    },
+    {
+      "check": "gate.verdict",
+      "threshold": {
+        "op": "eq",
+        "value": "PROVEN"
+      },
+      "observed": "UNPROVEN",
+      "want": "FAIL"
+    },
+    {
+      "check": "gate.verdict",
+      "threshold": {
+        "op": "eq",
+        "value": "PROVEN"
+      },
+      "observed": null,
+      "want": "NOT_EVALUATED"
+    },
+    {
+      "check": "gate.tests_against_base",
+      "threshold": {
+        "op": "gte",
+        "value": 0
+      },
+      "observed": 0,
+      "want": "PASS"
+    },
+    {
+      "check": "gate.tests_against_base",
+      "threshold": {
+        "op": "gte",
+        "value": 0
+      },
+      "observed": -1,
+      "want": "FAIL"
+    },
+    {
+      "check": "harness.usage",
+      "threshold": {
+        "op": "lte",
+        "value": 50
+      },
+      "observed": "3",
+      "want": "FAIL"
+    },
+    {
+      "check": "harness.verdict",
+      "threshold": {
+        "op": "in",
+        "value": [
+          "PASS",
+          "BLOCKED"
+        ]
+      },
+      "observed": "HALTED",
+      "want": "FAIL"
+    },
+    {
+      "check": "gate.accepted_findings",
+      "threshold": {
+        "op": "subset_of",
+        "value": [
+          "MOCK_ADDED"
+        ]
+      },
+      "observed": [],
+      "want": "PASS"
+    },
+    {
+      "check": "gate.accepted_findings",
+      "threshold": {
+        "op": "subset_of",
+        "value": []
+      },
+      "observed": [
+        "MOCK_ADDED"
+      ],
+      "want": "FAIL"
+    },
+    {
+      "check": "seal.verdict",
+      "threshold": {
+        "op": "eq",
+        "value": "SEALED"
+      },
+      "observed": "SEALED",
+      "want": "NOT_VALIDATED"
+    },
+    {
+      "check": "seal.verdict",
+      "threshold": {
+        "op": "eq",
+        "value": "SEALED"
+      },
+      "observed": "SEALED",
+      "validated": false,
+      "want": "NOT_VALIDATED"
+    },
+    {
+      "check": "seal.verdict",
+      "threshold": {
+        "op": "eq",
+        "value": "SEALED"
+      },
+      "observed": "SEALED",
+      "validated": true,
+      "want": "PASS"
+    },
+    {
+      "check": "seal.verdict",
+      "threshold": {
+        "op": "eq",
+        "value": "SEALED"
+      },
+      "observed": null,
+      "validated": true,
+      "want": "NOT_EVALUATED"
+    }
+  ]
+}

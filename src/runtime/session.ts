@@ -21,16 +21,18 @@ const LOCK = "trace.lock";
 export class SessionError extends Error {}
 
 /** Where the workspace and the policy are, from the start record. Replay checks the record itself, under the lock. */
-export function readLayout(dir: string): { root: string; policyPath: string; policyRel: string } {
-  let first: { kind?: unknown; root?: unknown; policy?: { path?: unknown } };
+export function readLayout(dir: string): { root: string; policyPath: string; policyRel: string; service: boolean } {
+  let first: { kind?: unknown; root?: unknown; decision_point?: unknown; policy?: { path?: unknown } };
   try {
     first = JSON.parse(readFileSync(join(dir, TRACE), "utf8").split("\n", 1)[0] as string) as typeof first;
   } catch {
     throw new SessionError("no harness session there (trace.jsonl is missing or does not start with a record)");
   }
+  // A decision service's session has no workspace beside it: it can be audited and signed here, never decided in.
+  if (first?.kind === "start" && first.decision_point === "service" && first.root === null && relativePath(first.policy?.path)) return { root: dir, policyPath: "", policyRel: first.policy.path, service: true };
   if (first?.kind !== "start" || !relativeUp(first.root) || !relativePath(first.policy?.path)) throw new SessionError("trace.jsonl does not open with a valid start record");
   const root = resolve(dir, first.root);
-  return { root, policyPath: resolve(root, first.policy.path), policyRel: first.policy.path };
+  return { root, policyPath: resolve(root, first.policy.path), policyRel: first.policy.path, service: false };
 }
 
 export function readTrace(dir: string): { records: unknown[]; text: string } {
