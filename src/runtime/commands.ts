@@ -8,7 +8,7 @@ import { agilityProblems, algFields, checkerOf, cosign, cosignerFromPem, newCosi
 import { DOMAIN, newKeyPem, signerFromPem, verifySignature, withCosigner } from "../keys.ts";
 import { approvalsFor, entryLine } from "./approvals.ts";
 import { clean, homeOf, inside, keys, now, one, parseArgs, pinFlags, posix, readJson, real, UsageError, type Parsed, type RuntimeIo } from "./args.ts";
-import { START_SCHEMA, startProblems, type StartDecision } from "./boundary.ts";
+import { START_SCHEMA, findingLine, startProblems, type StartDecision } from "./boundary.ts";
 import { classify } from "./classify.ts";
 import { closeSession, closeText } from "./close.ts";
 import { criteriaProblems, loadCriteria, writeHarnessResults } from "./criteria.ts";
@@ -381,7 +381,7 @@ function verify(p: Parsed, io: RuntimeIo): number {
   if ((doc as { schema?: unknown } | null)?.schema === START_SCHEMA) {
     const bad = startProblems(doc, trust);
     const d = doc as StartDecision;
-    const told = `${[`bloom-harness verify ${basename(file)}`, ...(bad.length ? ["NOT VERIFIED:", ...bad.map((x) => `  - ${x}`)] : [`VERIFIED: intact, signed by a trusted key (${d.signer.public_key}); ${d.decision} at ${d.at}, as its Boundary result says (${d.boundary.result}).`, ...d.boundary.findings.map((f) => `  ${f.code} ${f.subject}`)])].join("\n")}\n`;
+    const told = `${[`bloom-harness verify ${basename(file)}`, ...(bad.length ? ["NOT VERIFIED:", ...bad.map((x) => `  - ${x}`)] : [`VERIFIED: intact, signed by a trusted key (${d.signer.public_key}); ${d.decision} at ${d.at}, as its Boundary result says (${d.boundary.result}).`, ...d.boundary.findings.map(findingLine)])].join("\n")}\n`;
     clean([homeOf(io)], [{ path: "(console output)", content: told }]);
     io.stdout(p.bools.has("--json") ? `${JSON.stringify({ ok: !bad.length, problems: bad, decision: bad.length ? null : d.decision }, null, 2)}\n` : told);
     return bad.length ? 1 : 0;

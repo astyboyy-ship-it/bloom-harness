@@ -54,6 +54,8 @@ Options for run and serve:
   --boundary-trust-pq <ALG:key>  that signer's pinned post-quantum key (the proof must carry its cosignature)
                              Boundary is then run again, strict and against that lock, before the agent starts and
                              before the session closes. Anything but PASS: nothing starts, or the session is halted
+  --boundary-approvals <file>  the operator's signed approvals (default: the ones bloom-boundary approve keeps in the
+                             home folder). Approvals inside the workspace approve nothing
   --boundary-bin <file>      Bloom Boundary's bin/boundary.mjs (default: a checkout beside this one)
   --no-boundary-recheck      run only: start without checking the workspace again; the trace and the packet say so
   --key <file.pem>           sign start-decision.json, whether the session starts or not (required by serve)

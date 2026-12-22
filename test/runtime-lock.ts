@@ -13,7 +13,7 @@ import { BIN, cli, env, policyOf } from "./runtime-helpers.ts";
 
 /** The real Bloom Boundary beside this checkout, and why the tests that need it are skipped when it is not there. */
 export const BOUNDARY = findBoundary(undefined);
-export const needsBoundary = { skip: BOUNDARY && readFileSync(join(dirname(BOUNDARY), "..", "src", "posture", "cli.ts"), "utf8").includes("--criteria-trust") ? false : "Bloom Boundary with --criteria is not checked out beside this repo" };
+export const needsBoundary = { skip: BOUNDARY && readFileSync(join(dirname(BOUNDARY), "..", "src", "posture", "cli.ts"), "utf8").includes("--approvals") ? false : "Bloom Boundary with approve is not checked out beside this repo" };
 
 export const TASK = JSON.stringify({ version: "2.0.0", tasks: [{ label: "x", type: "shell", command: "node x.js", runOptions: { runOn: "folderOpen" } }] });
 export const SETTINGS = { permissions: { deny: ["Read(**/.env*)", "WebFetch", "WebSearch"] } };
@@ -46,6 +46,13 @@ export function planes(files: Record<string, unknown> = {}, policy: Policy = pol
     assert.ok(r.status === 0 || r.status === 1, r.stderr);
     return join(out, "boundary-proof.json");
   };
+  /** The operator's signed approvals of these findings, in a file of their own outside the workspace. */
+  const approve = (findings: string[]): string => {
+    const file = join(held, "approvals.json");
+    const r = spawnSync(process.execPath, [BOUNDARY as string, "approve", "--root", ws, "--policy", join(ws, "bloom.policy.json"), "--key", controls.file, "--approvals", file, "--reason", "reviewed", ...findings.flatMap((f) => ["--finding", f])], { cwd: ws, env, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return file;
+  };
   const criteria = (rows: { id: string; check: string; value: unknown; op?: string; params?: Record<string, string> }[], approved: { path: string; sha256: string }[] = []) => {
     const text = sealCriteria({
       schema: "bloom-acceptance/1", criteria_id: "T-3", version: 1, created_at: "2026-01-01T00:00:00Z", expires_at: "2099-01-01T00:00:00Z",
@@ -56,7 +63,7 @@ export function planes(files: Record<string, unknown> = {}, policy: Policy = pol
     const file = put(held, "acceptance-criteria.json", text);
     return { file, sha: sha256(text), flags: ["--criteria", file, "--criteria-trust", auditor.pub] };
   };
-  return { top, ws, held, write, put: (p: string, c: unknown) => put(held, p, c), policyFile, controls, auditor, lock, criteria };
+  return { top, ws, held, write, put: (p: string, c: unknown) => put(held, p, c), policyFile, controls, auditor, lock, approve, criteria };
 }
 export type Planes = ReturnType<typeof planes>;
 

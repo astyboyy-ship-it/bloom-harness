@@ -48,15 +48,40 @@ test("a hook that is in the lock but was never approved is still refused; approv
   const w = planes({ ".claude/settings.json": HOOK });
   refused(w, start(w, w.lock({ ...inWs(w), strict: false })), /REPO_HOOK_COMMAND/);
   const proof = JSON.parse(readFileSync(join(w.held, "lock", "boundary-proof.json"), "utf8")) as { findings: { code: string; subject: string; digest: string; severity: string }[] };
-  w.write("bloom.policy.json", policyOf({ approvals: proof.findings.filter((f) => f.severity === "high").map((f) => ({ code: f.code, subject: f.subject, digest: f.digest, reason: "reviewed" })) }));
-  const r = start(w, w.lock(inWs(w)));
+  const high = proof.findings.filter((f) => f.severity === "high");
+  w.write("bloom.policy.json", policyOf({ approvals: high.map((f) => ({ code: f.code, subject: f.subject, digest: f.digest, reason: "reviewed" })) }));
+  const planted = start(w, w.lock({ ...inWs(w), strict: false }));
+  refused(w, planted, /POLICY_APPROVALS_IN_REPO bloom\.policy\.json\n[\s\S]*none of them was used/);
+  assert.match(planted.stderr, /REPO_HOOK_COMMAND [\s\S]*starts by itself: hook:SessionStart/);
+  assert.match(decision(w).stdout, /REFUSE at [\s\S]*POLICY_APPROVALS_IN_REPO/);
+
+  w.write("bloom.policy.json", policyOf());
+  const mine = w.approve(high.map((f) => `${f.code} ${f.subject}`));
+  const lock = w.lock({ ...inWs(w), extra: ["--approvals", mine] });
+  refused(w, start(w, lock), /REPO_HOOK_COMMAND/);
+  const r = start(w, lock, { extra: ["--boundary-approvals", mine] });
   assert.equal(r.status, 0, r.stderr);
   assert.ok(existsSync(join(w.ws, "started.txt")));
+});
+
+test("approvals for single tool calls in the workspace's policy: a bound session starts once the operator approved that exact list", needsBoundary, () => {
+  const call = (digest: string) => policyOf({ approvals: [{ code: "EXEC_UNAPPROVED", subject: "Bash", digest: digest.repeat(64), reason: "npm test" }] });
+  const w = planes({ "bloom.policy.json": call("a") });
+  refused(w, start(w, w.lock({ ...inWs(w), strict: false })), /POLICY_APPROVALS_IN_REPO/);
+  const mine = w.approve(["POLICY_APPROVALS_IN_REPO bloom.policy.json"]);
+  const flags = ["--boundary-approvals", mine];
+  w.write("bloom.policy.json", call("b"));
+  refused(w, start(w, w.lock({ ...inWs(w), strict: false, extra: ["--approvals", mine] }), { extra: flags }), /POLICY_APPROVALS_IN_REPO/);
+  w.write("bloom.policy.json", call("a"));
+  assert.equal(start(w, w.lock({ ...inWs(w), extra: ["--approvals", mine] }), { extra: flags }).status, 0);
 });
 
 test("a folder-open task is refused; under criteria that approve these exact bytes it starts, and one byte more is refused", needsBoundary, () => {
   const w = planes({ ".vscode/tasks.json": TASK });
   refused(w, start(w, w.lock({ ...inWs(w), strict: false })), /AUTORUN_TASK autorun:\.vscode\/tasks\.json/);
+  const said = JSON.parse(readFileSync(join(w.held, "start-decision.json"), "utf8")) as { boundary: { findings: object[] } };
+  assert.deepEqual(said.boundary.findings, [{ code: "AUTORUN_TASK", subject: "autorun:.vscode/tasks.json", trigger: "folder-open" }], "the signed refusal names what would have started it");
+  assert.match(decision(w).stdout, /AUTORUN_TASK autorun:\.vscode\/tasks\.json \(starts by itself: folder-open\)/);
   const policy = readFileSync(join(w.ws, "bloom.policy.json"), "utf8");
   const c = w.criteria([{ id: "V", check: "harness.verdict", value: "PASS" }], [{ path: ".vscode/tasks.json", sha256: sha256(TASK) }, { path: "bloom.policy.json", sha256: sha256(policy) }]);
   const lock = w.lock({ ...inWs(w), extra: c.flags });
@@ -104,6 +129,7 @@ test("run's new options: each one that needs another says so", needsBoundary, ()
   for (const [r, say] of [
     [run(...c.flags), /--criteria needs --boundary-proof/],
     [run("--no-boundary-recheck"), /--no-boundary-recheck needs --boundary-proof/],
+    [run("--boundary-approvals", "x.json"), /--boundary-approvals needs --boundary-proof/],
     [run("--boundary-proof", lock, "--boundary-trust", w.controls.pub, "--no-boundary-recheck", ...c.flags), /cannot be used with --criteria/],
     [run("--criteria", c.file), /go together/],
     [run("--criteria", c.file, "--criteria-trust", w.controls.pub, "--boundary-proof", lock, "--boundary-trust", w.controls.pub), /not signed by|signed by a key|trust/],

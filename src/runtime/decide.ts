@@ -99,7 +99,8 @@ export type OutcomeRecord = Base & { kind: "outcome"; for_seq: number; event: Ou
  * the watched files. Anything but PASS halts the session as CONFIG_DRIFT, and no approval lifts it.
  */
 export const CHECK_WHEN = ["start", "interval", "config_call", "watch", "close"] as const;
-export type BoundaryCheck = { result: "PASS" | "BLOCKED" | "ERROR"; findings: { code: string; subject: string }[] };
+/** `trigger` is what starts the thing the finding is about, when it runs by itself (folder-open, hook:SessionStart). */
+export type BoundaryCheck = { result: "PASS" | "BLOCKED" | "ERROR"; findings: { code: string; subject: string; trigger?: string }[] };
 export type BoundaryCheckRecord = Base & { kind: "boundary_check"; when: (typeof CHECK_WHEN)[number] } & BoundaryCheck;
 export const CLOSE_REASONS = ["exit", "wall_clock", "signal", "spawn_error", "tampered", "stopped"] as const;
 /**
@@ -288,7 +289,7 @@ function startProblems(r: StartRecord): string[] {
 function checkProblem(st: State, r: BoundaryCheckRecord): string | null {
   if (!st.boundary) return "a Boundary check in a session that is not bound to a Boundary proof";
   if (!(CHECK_WHEN as readonly string[]).includes(r.when) || !["PASS", "BLOCKED", "ERROR"].includes(r.result)) return "unknown Boundary check time or result";
-  if (!Array.isArray(r.findings) || !r.findings.every((f) => isObj(f) && typeof f.code === "string" && typeof f.subject === "string")) return "findings: a list of codes and subjects";
+  if (!Array.isArray(r.findings) || !r.findings.every((f) => isObj(f) && typeof f.code === "string" && typeof f.subject === "string" && (f.trigger === undefined || typeof f.trigger === "string"))) return "findings: a list of codes and subjects";
   if ((r.result === "PASS") !== (r.findings.length === 0)) return `the check says ${r.result} with ${r.findings.length} finding(s)`;
   return null;
 }

@@ -14,6 +14,9 @@ import { TOOL } from "./session.ts";
  */
 export type BoundaryArgs = { bin: string; root: string; lock: string; policy: string; flags: string[] };
 
+/** One finding of a Boundary check, as a line for a person. */
+export const findingLine = (f: BoundaryCheck["findings"][number]): string => `  ${f.code} ${f.subject}${f.trigger ? ` (starts by itself: ${f.trigger})` : ""}`;
+
 /** `--boundary-bin`, or a Bloom Boundary checkout beside this one. */
 export function findBoundary(given: string | undefined): string | null {
   if (given) return existsSync(given) ? given : null;
@@ -21,22 +24,24 @@ export function findBoundary(given: string | undefined): string | null {
   return ["bloom-boundary-kit", "bloom-boundary"].map((d) => join(beside, d, "bin", "boundary.mjs")).find((f) => existsSync(f)) ?? null;
 }
 
-export type Checked = BoundaryCheck & { version: string | null; message: string };
+/** `why` is Boundary's own sentence for each finding, for the person at the terminal; the signed record holds the codes. */
+export type Checked = BoundaryCheck & { version: string | null; message: string; why?: string[] };
 export function runBoundary(a: BoundaryArgs): Checked {
   const r = spawnSync(process.execPath, [a.bin, "diff", "--root", a.root, "--strict", "--json", "--baseline", a.lock, "--policy", a.policy, ...a.flags], { cwd: a.root, encoding: "utf8", windowsHide: true, timeout: 60_000, maxBuffer: 64 * 1024 * 1024 });
   const error = (why: string): Checked => ({ result: "ERROR", findings: [{ code: "BOUNDARY_ERROR", subject: why }], version: null, message: (r.stderr ?? "").trim() });
   if (r.error || (r.status !== 0 && r.status !== 1)) return error(r.error ? "Bloom Boundary could not be run to the end" : `Bloom Boundary gave no verdict (exit ${String(r.status)})`);
-  let p: { tool?: { name?: unknown; version?: unknown }; gate?: { result?: unknown }; drift?: unknown; policy?: { strict?: unknown }; findings?: { code: string; subject: string; blocking?: boolean }[] };
+  let p: { tool?: { name?: unknown; version?: unknown }; gate?: { result?: unknown }; drift?: unknown; policy?: { strict?: unknown }; findings?: { code: string; subject: string; blocking?: boolean; trigger?: unknown; message?: unknown }[] };
   try {
     p = JSON.parse(r.stdout) as typeof p;
   } catch {
     return error("Bloom Boundary's answer is not JSON");
   }
   if (p?.tool?.name !== "bloom-boundary" || !p.drift || p.policy?.strict !== true || !Array.isArray(p.findings)) return error("the answer is not a strict Bloom Boundary check against a lock");
-  const findings = p.findings.filter((f) => f.blocking).map((f) => ({ code: String(f.code), subject: String(f.subject) }));
+  const open = p.findings.filter((f) => f.blocking);
+  const findings = open.map((f) => ({ code: String(f.code), subject: String(f.subject), ...(typeof f.trigger === "string" && { trigger: f.trigger }) }));
   const version = String(p.tool.version);
   if (p.gate?.result === "PASS" && r.status === 0 && !findings.length) return { result: "PASS", findings: [], version, message: "" };
-  if (p.gate?.result === "BLOCKED" && r.status === 1 && findings.length) return { result: "BLOCKED", findings, version, message: "" };
+  if (p.gate?.result === "BLOCKED" && r.status === 1 && findings.length) return { result: "BLOCKED", findings, version, message: "", why: open.map((f) => String(f.message ?? "")) };
   return error("Bloom Boundary's result, exit code and findings do not agree");
 }
 

@@ -95,7 +95,11 @@ A proof says what the workspace was when it was signed. So `run` also runs Bloom
 that proof as the lock, before the agent starts and before the session closes:
 
 - **At the start,** drift since the lock, or a high finding nobody approved (a hook, a folder-open task, a Cursor
-  rule), means the agent is not started. With `--key`, the answer is signed either way: `start-decision.json`.
+  rule), means the agent is not started. With `--key`, the answer is signed either way: `start-decision.json`. For
+  something that starts by itself, it names the trigger, such as `folder-open`.
+- **Who may approve such a finding:** the operator, in a signed file outside the workspace that `bloom-boundary approve`
+  writes (`--boundary-approvals <file>` names another one), or an auditor's criteria. The workspace's own
+  `bloom.policy.json` approves nothing of this: whoever can commit can write it.
 - **At the end,** anything but PASS halts the session as `CONFIG_DRIFT`. No approval lifts it.
 
 A check that cannot be completed counts as a failure. Boundary is found in a checkout beside this one, or with
@@ -205,6 +209,10 @@ trace. A session bound to a Boundary proof refuses any policy change. After the 
 blocked with `POLICY_ERROR`, and the message names both digests and what to do: end the session, re-run
 `bloom-boundary packet` on the new policy, and start a new session with the new proof. `run` refuses to start a
 bound session from a proof that names another policy, with the same guidance.
+
+Under `run` the policy lies in the workspace, so a commit can bring approvals along. A session bound to a Boundary proof
+therefore starts only when the operator has approved that list: Boundary raises `POLICY_APPROVALS_IN_REPO` for it, and
+`bloom-boundary approve` accepts this exact list from outside. A session without a proof has no such check.
 
 **What the digest covers.** It is the sha256 of the tool name and the whole tool input, except `description`, the
 free text the model rewrites on every retry. So the same intent can be three different calls. In one real job,
