@@ -62,6 +62,7 @@ test("a session records what happened to each allowed call: executed, failed, in
   assert.deepEqual(close.outcomes, { executed: 1, failed: 1, interrupted: 1, host_denied: 1, unknown: 1 });
   assert.equal(close.usage.cost, 9, "budgets charge at decision: the host-denied exec still cost 5");
   assert.equal((t[0] as { outcomes?: boolean }).outcomes, true);
+  assert.equal((t[0] as { spend_once?: boolean }).spend_once, true, "a session that run opens lets one payment through per approval");
   assert.match(JSON.stringify(t.find((x) => x.kind === "action")), new RegExp(`"call_ref":"${callRef("toolu_1")}"`));
 
   const key = join(KEYS, `${ws.split(/[\\/]/).at(-1)}.pem`);

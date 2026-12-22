@@ -1,7 +1,7 @@
 import { canonicalize, GENESIS, HEX64, hashOf, isIso, without } from "../canonical.ts";
 import { FACTS, type RuntimeAction } from "./classify.ts";
 import { countOutcomes, FINAL, STATUS_FOR, type OutcomeCounts, type OutcomeEvent, type OutcomeStatus } from "./outcomes.ts";
-import { CAPS, hostTrusted, isLoopback, parsePolicy, policyDigest, type BoundaryBinding, type Cap, type Policy } from "./policy.ts";
+import { CAPS, hostTrusted, isLoopback, parsePolicy, policyDigest, type Approval, type BoundaryBinding, type Cap, type Policy } from "./policy.ts";
 
 /**
  * The runtime decision, as a pure function of the session so far, the policy and one classified action. The live
@@ -31,6 +31,7 @@ export const CODE_TEXT: Record<string, string> = {
   UNDECLARED_SERVER: "an MCP server the policy does not declare",
   UNKNOWN_TOOL: "a tool the harness does not know",
   SPEND_UNAPPROVED: "spends money",
+  APPROVAL_USED: "the approval for this payment has already let one payment through",
   BUDGET_CALLS: "the tool-call budget is spent",
   BUDGET_COST: "the cost budget is spent",
   BUDGET_WALL: "the wall-clock budget is spent",
@@ -82,6 +83,8 @@ export type StartRecord = Base & {
   budgets: Budgets;
   /** Set by sessions from 0.3.0 on: allowed calls get outcome records. Absent in older traces, which verify as before. */
   outcomes?: true;
+  /** Set by sessions from this version on: one approval lets one payment through. Absent in older traces, which verify as before. */
+  spend_once?: true;
   /** Set by `serve`: decided outside the agent's container. Absent: by a hook running as the agent's own OS user. */
   decision_point?: "service";
   /** The auditor's acceptance criteria the session ran under (--criteria), by the SHA-256 of the file. */
@@ -139,11 +142,25 @@ export type State = {
   by_code: Record<string, number>;
   /** Sessions that record outcomes: the seq of every allowed call, and the latest outcome of each. */
   outcomes: { allowed: number[]; status: Map<number, OutcomeStatus> } | null;
+  /** Sessions where an approval pays once: how many payments each approval line has let through. */
+  spent: Map<string, number> | null;
   checks: Pick<BoundaryCheckRecord, "when" | "result" | "findings">[];
 };
 
 export function initState(start: StartRecord): State {
-  return { started_at: start.at, last_at: start.at, budgets: start.budgets, policy: start.policy.content, boundary: start.policy.boundary, policies: [start.policy.digest], calls: 0, cost: 0, private: false, untrusted: false, recent: [], consecutive: 0, halted: null, actions: 0, allowed: 0, blocked: 0, approved: 0, by_code: {}, outcomes: start.outcomes === true ? { allowed: [], status: new Map() } : null, checks: [] };
+  return { started_at: start.at, last_at: start.at, budgets: start.budgets, policy: start.policy.content, boundary: start.policy.boundary, policies: [start.policy.digest], calls: 0, cost: 0, private: false, untrusted: false, recent: [], consecutive: 0, halted: null, actions: 0, allowed: 0, blocked: 0, approved: 0, by_code: {}, outcomes: start.outcomes === true ? { allowed: [], status: new Map() } : null, spent: start.spend_once === true ? new Map() : null, checks: [] };
+}
+
+/**
+ * The approval that lets a finding through. For a payment it is one that has not paid yet: the same line written twice
+ * approves two payments. `used` says that lines for this exact payment exist, and all of them have paid.
+ */
+function approvalFor(s: State, a: RuntimeAction, code: string, at: string): { ok: Approval | null; used: boolean } {
+  const day = at.slice(0, 10);
+  const lines = (s.policy.approvals ?? []).filter((x) => x.code === code && x.subject === a.subject && x.digest === a.digest && (!x.expires || x.expires >= day));
+  if (code !== "SPEND_UNAPPROVED" || !s.spent) return { ok: lines[0] ?? null, used: false };
+  const left = lines.find((x) => lines.filter((y) => canonicalize(y) === canonicalize(x)).length > (s.spent?.get(canonicalize(x)) ?? 0));
+  return { ok: left ?? null, used: lines.length > 0 && !left };
 }
 
 const block = (code: string): Decision => ({ decision: "block", findings: [{ code }], halt: code, cost: 0 });
@@ -169,11 +186,10 @@ export function decide(s: State, a: RuntimeAction, at: string): Decision {
   if (a.facts.includes("unknown_tool")) codes.push("UNKNOWN_TOOL");
   if (a.caps.includes("spend")) codes.push("SPEND_UNAPPROVED");
 
-  const day = at.slice(0, 10);
   const findings: Finding[] = codes.map((code) => {
     if (!(APPROVABLE as readonly string[]).includes(code) || !a.digest) return { code };
-    const ok = (p.approvals ?? []).find((x) => x.code === code && x.subject === a.subject && x.digest === a.digest && (!x.expires || x.expires >= day));
-    return ok ? { code, approved: ok.reason } : { code };
+    const { ok, used } = approvalFor(s, a, code, at);
+    return ok ? { code, approved: ok.reason } : { code: used ? "APPROVAL_USED" : code };
   });
   let halt: string | null = null;
   let cost = 0;
@@ -197,6 +213,9 @@ export function decideError(s: State, code: string): Decision {
 export function apply(s: State, a: RuntimeAction, d: Decision, at: string, seq = -1): void {
   s.actions++;
   if (d.decision === "allow") s.outcomes?.allowed.push(seq);
+  // Used up when it lets the call through, whatever happens to the call next: a payment that failed may still have paid.
+  const paid = d.decision === "allow" && s.spent && a.caps.includes("spend") ? approvalFor(s, a, "SPEND_UNAPPROVED", at).ok : null;
+  if (paid) s.spent?.set(canonicalize(paid), (s.spent.get(canonicalize(paid)) ?? 0) + 1);
   s.last_at = at;
   s.recent = [...s.recent, a.digest ?? ""].slice(-s.budgets.loop_window);
   s.approved += d.findings.filter((f) => f.approved !== undefined).length;
@@ -281,6 +300,7 @@ function startProblems(r: StartRecord): string[] {
   if (r.decision_point !== undefined && r.decision_point !== "service") p.push("decision_point: service when present");
   if (r.decision_point === "service" ? r.root !== null : !relativeUp(r.root)) p.push(r.decision_point === "service" ? "root: null in a decision service's session" : "root: the workspace, as ../ steps up from the session folder");
   if (r.outcomes !== undefined && r.outcomes !== true) p.push("outcomes: true when present");
+  if (r.spend_once !== undefined && r.spend_once !== true) p.push("spend_once: true when present");
   if (r.criteria !== undefined && (!isObj(r.criteria) || typeof r.criteria.id !== "string" || !posInt(r.criteria.version) || !DIGEST(r.criteria.sha256))) p.push("criteria: the id, version and sha256 of a criteria file");
   return p;
 }

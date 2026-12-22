@@ -81,7 +81,7 @@ async function run(p: Parsed, io: RuntimeIo): Promise<number> {
   const begun = begin(p, io, { root, machine, policyPath, policyShown: policyRel, decisionFile: resolve(io.cwd, one(p, "--start-decision") ?? join(dirname(dir), "start-decision.json")), what: "the agent" });
   if (!begun) return 1;
   const { boundary, budgets } = begun;
-  const start = chain(null, { kind: "start" as const, at: now(), session_id: randomBytes(8).toString("hex"), tool: { ...TOOL }, root: posix(relative(dir, root)), policy: { path: policyRel, digest: begun.digest, content: begun.policy, boundary }, budgets, outcomes: true as const, ...(begun.criteria ? { criteria: begun.criteria } : {}) });
+  const start = chain(null, { kind: "start" as const, at: now(), session_id: randomBytes(8).toString("hex"), tool: { ...TOOL }, root: posix(relative(dir, root)), policy: { path: policyRel, digest: begun.digest, content: begun.policy, boundary }, budgets, outcomes: true as const, spend_once: true as const, ...(begun.criteria ? { criteria: begun.criteria } : {}) });
   clean(machine, [{ path: TRACE, content: lineOf(start as TraceRecord) }]);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, TRACE), lineOf(start as TraceRecord));

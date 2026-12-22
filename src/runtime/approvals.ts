@@ -12,7 +12,8 @@ export type ApprovalView = { entries: ApprovalEntry[]; cannot: string | null };
 
 export function approvalsFor(action: RuntimeAction, d: Decision): ApprovalView {
   if (d.decision === "allow") return { entries: [], cannot: null };
-  const open = d.findings.filter((f) => f.approved === undefined).map((f) => f.code);
+  // A payment whose approval is used up needs one more line, for the same call.
+  const open = d.findings.filter((f) => f.approved === undefined).map((f) => (f.code === "APPROVAL_USED" ? "SPEND_UNAPPROVED" : f.code));
   const hard = open.filter((c) => !(APPROVABLE as readonly string[]).includes(c));
   if (hard.length) return { entries: [], cannot: hard.join(", ") };
   if (!action.digest) return { entries: [], cannot: "the input carried a credential, so the call has no digest to approve" };

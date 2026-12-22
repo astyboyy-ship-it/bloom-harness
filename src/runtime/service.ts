@@ -51,7 +51,7 @@ export async function serve(p: Parsed, io: RuntimeIo): Promise<number> {
   const again = begun.again;
   const session: Session = { dir, root, home, policyPath, policyRel: basename(policyPath), service: true, redact: redactor(root, home), machine };
 
-  const start = chain(null, { kind: "start" as const, at: now(), session_id: randomBytes(8).toString("hex"), tool: { ...TOOL }, root: null, policy: { path: session.policyRel, digest: begun.digest, content: begun.policy, boundary: begun.boundary }, budgets: begun.budgets, outcomes: true as const, decision_point: "service" as const, ...(begun.criteria ? { criteria: begun.criteria } : {}) }) as StartRecord;
+  const start = chain(null, { kind: "start" as const, at: now(), session_id: randomBytes(8).toString("hex"), tool: { ...TOOL }, root: null, policy: { path: session.policyRel, digest: begun.digest, content: begun.policy, boundary: begun.boundary }, budgets: begun.budgets, outcomes: true as const, spend_once: true as const, decision_point: "service" as const, ...(begun.criteria ? { criteria: begun.criteria } : {}) }) as StartRecord;
   clean(machine, [{ path: TRACE, content: lineOf(start) }]);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, TRACE), lineOf(start));

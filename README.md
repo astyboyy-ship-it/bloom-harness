@@ -182,6 +182,7 @@ the policy and the session so far.
 | `TOXIC_CHAIN` | any egress, even to a trusted host, after the session took in private input (a secret, a file outside the workspace, an MCP server declared `read`, an approved shell) or untrusted input (web content, an MCP server declared `untrusted_input`) | per call |
 | `WRITE_OUTSIDE_WORKSPACE` | a write outside the workspace, links resolved | per call |
 | `UNDECLARED_SERVER`, `UNKNOWN_TOOL`, `SPEND_UNAPPROVED` | an MCP server the policy does not declare; a tool the harness does not know; spending | per call |
+| `APPROVAL_USED` | the approval for this exact payment has already let one payment through | one more line |
 | `DENIED_CAPABILITY` | a capability in `deny_capabilities` | never: deny wins over any approval |
 | `PROTECTED_PATH` | touching `.claude/`, `.git/`, `.mcp.json`, `.cursor/`, `.cursorrules`, `.vscode/mcp.json`, `.vscode/tasks.json`, `.github/workflows/`, `.github/actions/`, the policy or the session | never |
 | `CREDENTIAL_IN_INPUT` | a credential's shape anywhere in the tool input (a token in a command or in file content) | never |
@@ -203,7 +204,10 @@ call: `{"code": "EXEC_UNAPPROVED", "subject": "Bash", "digest": "<that exact cal
   workspace policy. It prints the digest, what the hook would decide, and the lines that would let exactly that
   call through.
 
-A person adds the line, and the next identical call runs. The agent cannot approve itself:
+A person adds the line, and the next identical call runs. **An approval for spending (`SPEND_UNAPPROVED`) lets one
+payment through, then it is used up**: the same payment again is blocked as `APPROVAL_USED` until a person adds one more
+line, and it stays used if the payment fails, because a failed payment may still have paid. It counts per session. Every
+other approval holds for each identical call. The agent cannot approve itself:
 the policy file is a protected path, and the shell is gated. Each policy change mid-session is recorded in the
 trace. A session bound to a Boundary proof refuses any policy change. After the policy changes, every call is
 blocked with `POLICY_ERROR`, and the message names both digests and what to do: end the session, re-run

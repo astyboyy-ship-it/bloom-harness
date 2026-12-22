@@ -15,8 +15,8 @@ export const at = (sec: number): string => new Date(Date.parse(T0) + sec * 1000)
 export const policyOf = (over: Partial<Policy> = {}): Policy => ({ schema: POLICY_SCHEMA, trusted_hosts: ["docs.example.org"], ...over });
 
 /** A start record. `outcomes` marks a session whose allowed calls get execution outcomes (version 0.3.0 on). */
-export function startOf(policy: Policy, budgets: Partial<Budgets> = {}, boundary: BoundaryBinding | null = null, when = T0, outcomes = false): StartRecord {
-  return chain(null, { kind: "start" as const, at: when, session_id: "0123456789abcdef", tool: { ...TOOL }, root: "../..", policy: { path: "bloom.policy.json", digest: policyDigest(policy), content: policy, boundary }, budgets: { ...DEFAULT_BUDGETS, ...budgets }, ...(outcomes ? { outcomes: true as const } : {}) }) as StartRecord;
+export function startOf(policy: Policy, budgets: Partial<Budgets> = {}, boundary: BoundaryBinding | null = null, when = T0, outcomes = false, spendOnce = false): StartRecord {
+  return chain(null, { kind: "start" as const, at: when, session_id: "0123456789abcdef", tool: { ...TOOL }, root: "../..", policy: { path: "bloom.policy.json", digest: policyDigest(policy), content: policy, boundary }, budgets: { ...DEFAULT_BUDGETS, ...budgets }, ...(outcomes ? { outcomes: true as const } : {}), ...(spendOnce ? { spend_once: true as const } : {}) }) as StartRecord;
 }
 
 export const act = (over: Partial<RuntimeAction> = {}): RuntimeAction => ({ tool: "Read", subject: "Read", caps: ["read"], target: "src/a.ts", hosts: [], facts: [], digest: "a".repeat(64), ...over });
@@ -25,8 +25,8 @@ export const act = (over: Partial<RuntimeAction> = {}): RuntimeAction => ({ tool
 /** A watch that saw nothing change. */
 export const QUIET: Watch = { files: 8, changed: [], trace: "intact" };
 
-export function simulate(policy: Policy, actions: RuntimeAction[], o: { budgets?: Partial<Budgets>; close?: "exit" | "wall_clock" | "tampered"; closeAt?: string; watch?: Watch; outcomes?: boolean } = {}): TraceRecord[] {
-  const start = startOf(policy, o.budgets, null, T0, o.outcomes ?? false);
+export function simulate(policy: Policy, actions: RuntimeAction[], o: { budgets?: Partial<Budgets>; close?: "exit" | "wall_clock" | "tampered"; closeAt?: string; watch?: Watch; outcomes?: boolean; spendOnce?: boolean } = {}): TraceRecord[] {
+  const start = startOf(policy, o.budgets, null, T0, o.outcomes ?? false, o.spendOnce ?? false);
   const st = initState(start);
   const out: TraceRecord[] = [start];
   actions.forEach((a, i) => {
@@ -73,7 +73,7 @@ export function workspace(policy: Policy | string = policyOf()): string {
 export function openSession(ws: string, budgets: Partial<Budgets> = {}, policy?: Policy, boundary: BoundaryBinding | null = null, outcomes = false): string {
   const dir = join(ws, ".bloom-harness", "session");
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, TRACE), lineOf(startOf(policy ?? policyOf(), budgets, boundary, new Date().toISOString(), outcomes)));
+  writeFileSync(join(dir, TRACE), lineOf(startOf(policy ?? policyOf(), budgets, boundary, new Date().toISOString(), outcomes, true))); // spend_once, as run and serve open one
   return dir;
 }
 
