@@ -128,7 +128,7 @@
   "signature": "QvUu62m0bJJzl0XrZR6PCLSJysPnxmIjkmkrPpPx1wHi7gyG3hWKxSr2aW1BQ0pI-Q4QNlC7XRjgelb4GTNSAg",
   "criteria_sha256": "0a24cbee0f22a8577a7adff66758d645f937974ac3aebab27c6d4fda2389fb91",
   "source_sha256": {
-    "acceptance.cjs": "668428143b4afa66be3ea2ad1bab0d907bb429efb52ed59dc8a8bc1678c809b4",
+    "acceptance.cjs": "7b52aa973fdeae9656c92869d8d390a2c52af625795939523e48eb907709c8c9",
     "evaluation.cjs": "8d7bc55c08e175051cf9126fd937497ce89b891e0b3a0ee8c4c8ec6510aee687"
   },
   "refused": [

@@ -56,7 +56,7 @@ test("a session decided by the service: the hook only asks, the trace and the ve
   const t = traceOf(s.dir);
   assert.deepEqual(replay(t).problems, []);
   assert.deepEqual(checks(s.dir), [["start", "PASS"], ["close", "PASS"]]);
-  assert.deepEqual((t.at(-1) as CloseRecord).workspace, { files: 4, changed: ["src/b.ts"] });
+  assert.deepEqual((t.at(-1) as CloseRecord).workspace, { files: 4, changed: ["src/b.ts"], sha256: [createHash("sha256").update(readFileSync(join(w.ws, "src", "b.ts"))).digest("hex")] });
   assert.equal(packet(w, s.dir, [...c.flags, "--results", join(w.held, "pack", "results")]).status, 1, "BLOCKED is not a PASS");
   const v = verify(w, ...c.flags, "--results", join(w.held, "pack", "results"));
   assert.equal(v.status, 0, v.stdout);

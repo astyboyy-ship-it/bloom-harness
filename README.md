@@ -126,7 +126,8 @@ bloom-harness packet --session /controls/session --key /controls/controls.pem
 - **Runtime drift.** Boundary runs at the start, every `--check-every` (30 s), on a call that touches a config path
   and before the close; the watched files are looked at every second and on every call. The first failure halts the
   session as `CONFIG_DRIFT`. No call is decided while a check is running.
-- **The close record lists the workspace files that changed,** so a change that no allowed write names can be told.
+- **The close record lists the workspace files that changed,** with their SHA-256 as the session left them. So a change
+  that no allowed write names can be told, and so can a release that is not what the session left.
 
 The traffic is plain http and carries tool inputs: use an internal network that only these two containers share.
 

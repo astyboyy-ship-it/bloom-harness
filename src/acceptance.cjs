@@ -41,6 +41,7 @@ const CHECKS = {
   'record.approvals': { observes: 'approval records for params.gate that name these criteria and this tree', params: { gate: Object.keys(GATES) } },
   'record.evidence_outside_role': { observes: 'evidence files signed by a key without the role params.role', params: { role: ['controls', 'auditor'] } },
   'record.subject_trees': { observes: 'different target trees named by the release evidence' },
+  'record.release_outside_session': { observes: 'files the release changes whose content is not what the session left in the workspace', needs: 'an attestation and a decision service session' },
 };
 const OPS = {
   eq: (a, b) => canonical(a) === canonical(b),

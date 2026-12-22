@@ -109,8 +109,11 @@ export function workspaceFiles(root: string): Snapshot | null {
   }
 }
 /** What changed in the workspace between two listings, for the close record of a decision service. */
-export const workspaceChanges = (before: Snapshot | null, after: Snapshot | null): WorkspaceChanges =>
-  before && after ? { files: after.size, changed: changedPaths(before, after) } : { error: `the workspace could not be read in full, or has more than ${MAX_WORKSPACE} files` };
+export function workspaceChanges(before: Snapshot | null, after: Snapshot | null): WorkspaceChanges {
+  if (!before || !after) return { error: `the workspace could not be read in full, or has more than ${MAX_WORKSPACE} files` };
+  const changed = changedPaths(before, after);
+  return { files: after.size, changed, sha256: changed.map((f) => after.get(f) ?? null) };
+}
 
 /** Paths added, removed or changed between two snapshots, sorted. */
 export function changedPaths(before: Snapshot, after: Snapshot): string[] {

@@ -102,8 +102,12 @@ export const CHECK_WHEN = ["start", "interval", "config_call", "watch", "close"]
 export type BoundaryCheck = { result: "PASS" | "BLOCKED" | "ERROR"; findings: { code: string; subject: string }[] };
 export type BoundaryCheckRecord = Base & { kind: "boundary_check"; when: (typeof CHECK_WHEN)[number] } & BoundaryCheck;
 export const CLOSE_REASONS = ["exit", "wall_clock", "signal", "spawn_error", "tampered", "stopped"] as const;
-/** What a decision service saw change in the workspace between its start and its close, or why it could not tell. */
-export type WorkspaceChanges = { files: number; changed: string[] } | { error: string };
+/**
+ * What a decision service saw change in the workspace between its start and its close, or why it could not tell.
+ * `sha256` holds each changed file as the session left it, in the order of `changed` (null: deleted, "link": a link),
+ * so a release can be compared with the session. Absent in traces from before it was recorded.
+ */
+export type WorkspaceChanges = { files: number; changed: string[]; sha256?: (string | null)[] } | { error: string };
 /**
  * What `run` saw from outside the agent: how many of the boundary's own configuration files it watched, which of
  * them changed during the session, and whether every trace record it had read was still there, byte for byte.
@@ -296,7 +300,9 @@ export function applyCheck(s: State, r: Pick<BoundaryCheckRecord, "when" | "resu
 function workspaceProblem(w: unknown): string | null {
   if (w === undefined || (isObj(w) && typeof w.error === "string")) return null;
   const c = isObj(w) ? w.changed : null;
-  return isObj(w) && Number.isSafeInteger(w.files) && Array.isArray(c) && c.every(relativePath) && canonicalize(c) === canonicalize([...new Set(c)].sort()) ? null : "workspace: the number of files and a sorted list of changed paths, or an error";
+  if (!isObj(w) || !Number.isSafeInteger(w.files) || !Array.isArray(c) || !c.every(relativePath) || canonicalize(c) !== canonicalize([...new Set(c)].sort())) return "workspace: the number of files and a sorted list of changed paths, or an error";
+  const d = w.sha256;
+  return d === undefined || (Array.isArray(d) && d.length === c.length && d.every((x) => x === null || x === "link" || (typeof x === "string" && /^[0-9a-f]{64}$/.test(x)))) ? null : "workspace.sha256: one digest, link or null for each changed path";
 }
 
 function actionProblems(a: unknown): string[] {
