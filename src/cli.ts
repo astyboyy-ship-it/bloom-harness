@@ -16,6 +16,9 @@ Runtime boundary: a policy-bound session around an agent, decided per tool call,
                                                               the decision point as a separate service, outside the
                                                               agent's container: it holds the policy, trace and key
   bloom-harness stop --session <dir>                         ends a service's session and waits for its verdict
+  bloom-harness relay --listen <host:port> --upstream <https origin> [--path /v1/messages] [--key-env <NAME>]
+      [--key-header x-api-key] [--log <file>]                the agent's one way out, to a hosted model: one origin,
+                                                              the key put on here, the agent's own credentials taken off
   bloom-harness check-action [--session <dir> | --remote <host:port>] [--json]
                                                               the PreToolUse hook: one call on stdin; exit 0 leaves
                                                               it to the normal permission flow, exit 2 blocks it.
@@ -87,7 +90,7 @@ export type Io = { stdout: (s: string) => void; stderr: (s: string) => void; cwd
 /** Commands of the runtime boundary (src/runtime): everything except the mandate kernel's verify and demo. */
 const isRuntime = (argv: string[]): boolean => {
   const [cmd, first] = argv;
-  return ["run", "serve", "stop", "check-action", "record-outcome", "approval", "audit", "packet", "keygen"].includes(cmd ?? "") || (cmd === "verify" && first !== undefined && !first.startsWith("--")) || (cmd === "demo" && first === "runtime");
+  return ["run", "serve", "stop", "relay", "check-action", "record-outcome", "approval", "audit", "packet", "keygen"].includes(cmd ?? "") || (cmd === "verify" && first !== undefined && !first.startsWith("--")) || (cmd === "demo" && first === "runtime");
 };
 
 class UsageError extends Error {}

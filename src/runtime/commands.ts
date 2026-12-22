@@ -18,6 +18,7 @@ import { LeakBlocked, redactor } from "./firewall.ts";
 import { checkAction, protectedFor, recordOutcome, sessionFrom } from "./hook.ts";
 import { facts, PACKET_MD, PROOF_SCHEMA, renderPacket, verifyHarnessProof, type Proof, type ProofBody } from "./packet.ts";
 import { PolicyError, policyFromText } from "./policy.ts";
+import { relay, RELAY_FLAGS } from "./relay.ts";
 import { recordCheck, serve, SERVE_FLAGS, stop } from "./service.ts";
 import { chain, lineOf, readTrace, SESSION_ENV, SessionError, TOOL, TRACE } from "./session.ts";
 import { begin, START_FLAGS } from "./start.ts";
@@ -30,6 +31,7 @@ export async function runtimeMain(argv: string[], io: RuntimeIo): Promise<number
   try {
     if (cmd === "approval") return approval(parseArgs(rest, ["--tool", "--command", "--input", "--cwd", "--policy", "--session"], ["--json"]), io);
     if (cmd === "run") return await run(parseArgs(rest, START_FLAGS, ["--json", "--no-boundary-recheck"]), io);
+    if (cmd === "relay") return await relay(parseArgs(rest, RELAY_FLAGS), io);
     if (cmd === "serve") return await serve(parseArgs(rest, SERVE_FLAGS, ["--json"]), io);
     if (cmd === "stop") return await stop(parseArgs(rest, ["--session"]), io);
     if (cmd === "audit") return audit(parseArgs(rest, ["--session"], ["--json"]), io);

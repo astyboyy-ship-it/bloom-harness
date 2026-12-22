@@ -131,6 +131,18 @@ bloom-harness packet --session /controls/session --key /controls/controls.pem
 
 The traffic is plain http and carries tool inputs: use an internal network that only these two containers share.
 
+**An agent that needs a hosted model** has no route out of that network. `relay`, in the controls plane, is the one it
+gets: it forwards to a single https origin, under the paths you allow, with a key the agent never sees.
+
+```sh
+bloom-harness relay --listen 0.0.0.0:7072 --upstream https://api.anthropic.com --path /v1/messages \
+  --key-env MODEL_KEY --key-header x-api-key --log /session/relay.jsonl
+```
+
+The relay takes off every credential the agent sends, follows no redirect, and logs time, path, status, sizes and the
+SHA-256 of each request, never its content. It does not read prompts: whatever the agent can read, it can send to that
+provider. Tested against a stand-in upstream, not against a live provider.
+
 ### Under an auditor's acceptance criteria
 
 With `--criteria <file> --criteria-trust <auditor's key>`, `run` and `serve` read a `bloom-acceptance/1` file that the
@@ -590,7 +602,7 @@ npm test            # node --test: unit, invariant, failure-case, end-to-end CLI
 Node 22.18 or newer runs the TypeScript directly; `typescript` and `@types/node` are dev dependencies only. CI
 runs typecheck, tests and both demos on Linux, macOS and Windows, on Node 22.18 and 24.
 
-The suite has 150 tests. On Windows, with bloom-boundary and bloom-gate checked out beside it, 148 pass and 2 skip:
+The suite has 152 tests. On Windows, with bloom-boundary and bloom-gate checked out beside it, 150 pass and 2 skip:
 one needs bloom-exchange, and one checks that leftover processes are stopped, which needs POSIX process groups. The
 14 tests that run Bloom Boundary for real skip where it is not checked out beside this repository, as in CI, and so do
 the conformance tests. `test/fixtures/packet-0.2.0/` is a packet made by 0.2.0, and it must keep verifying. `.gitattributes`
