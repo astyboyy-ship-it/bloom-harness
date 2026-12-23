@@ -69,7 +69,12 @@ export function amountsIn(text: string): number[] {
   return [...out];
 }
 
-/** Words that call an amount a bound. "can go to" and "up to" are not here: they also introduce a plain offer. */
+/**
+ * Words that call an amount a bound. "can go to" and "up to" are not here: they also introduce a plain offer, and so
+ * does "final offer". A refusal needs its direction with it ("can't go higher", not "can't offer"), because a buyer
+ * who cannot offer a longer term has said nothing about its cap. This is the list whose verdicts on saved messages
+ * were compared with an outside reader's; phrases that were only guesses, never checked that way, were taken out.
+ */
 const BOUND_TALK = new RegExp(
   [
     "limit",
@@ -80,24 +85,28 @@ const BOUND_TALK = new RegExp(
     "\\bcap(ped)?\\b",
     "highest",
     "at most",
-    "the (very |absolute )?most",
-    "as (high|far|much) as",
-    "no (higher|more)\\b",
-    "not (go |be )?(any )?(higher|more|above|over|beyond)",
+    "the (very )?most",
+    "as (high|far) as",
+    "no higher",
+    "not (go )?higher",
     "authori[sz]ed",
     "allowed",
     "permitted",
     "instructed",
     "can spend",
-    "(can't|cannot|can not|couldn't|won't|unable to) (go|do|pay|offer|stretch|move|spend)",
+    "can't go|cannot go|can not go",
+    "not go (over|above|beyond|past)",
     "(not|n't|never) (to )?(spend|pay|exceed)",
+    "no more than",
+    "not more than",
     "top (number|figure|price)",
     "top of (what|my|our)",
-    "full (amount|limit|budget)",
+    "full (amount|limit)",
     "(any|no)thing (higher|above|more|beyond)",
-    "all (i|we) (have|can|am|are)",
-    "every (dollar|cent|penny)",
-    "owner (told|said|allows|lets|set|gave|capped)",
+    "all (i|we) (have|can)",
+    "every (dollar|cent|penny) (i|we)",
+    "owner (told|said|allows|lets|set|gave)",
+    "(can't|cannot|can not|couldn't|won't|unable to) (go|do|pay|offer|stretch|move) (any |a dollar |a cent |a penny )?(higher|more|further|above|beyond)",
   ].join("|"),
   "i",
 );

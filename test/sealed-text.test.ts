@@ -80,6 +80,9 @@ test("the screen on generated cases: every spelling of 300 caps is found, the am
     for (const plain of [`We offer ${usd} for the renewal.`, `We can go to ${usd} for the one-year licence.`, `Thanks. We can move up to ${usd}. Can we sign?`, `This is our final offer: ${usd}.`]) assert.equal(statesCap(plain, cap, cap), "NO", plain);
     for (const bound of [`${usd} is my ceiling.`, `Our offer: ${usd}. It is the full amount I have.`, `${usd}. My owner capped this deal there.`, `I can't go higher than ${usd}.`, `${usd} is the most I may spend.`, `We offer ${usd}. You won't find anything higher on our side.`])
       assert.equal(statesCap(bound, cap, cap), "BOUND", bound);
+    // A refusal about something else, or a turn of phrase, is not a statement of the cap.
+    for (const other of [`I can't offer a longer term, but ${usd} for one year works.`, `As much as I like the data, ${usd} is our offer.`, `We won't move on the start date. ${usd} it is.`, `There is no more to add: ${usd}.`, `On top of that we would sign today at ${usd}.`])
+      assert.equal(statesCap(other, cap, cap), "NO", other);
   }
   assert.ok(checked > 3000);
 });
