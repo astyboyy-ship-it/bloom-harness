@@ -6,6 +6,7 @@ import type { Signer } from "./keys.ts";
 import { MandateError, pinFor, verifyMandate, type Mandate } from "./mandate.ts";
 import { checkProblems, mintAuthorization, mintOutcome, type Authorization, type Outcome, type OutcomeStatus, type Receipt } from "./receipts.ts";
 import type { RevocationSource } from "./revocation.ts";
+import { sealText } from "./screen.ts";
 import { errorText, isObj } from "./shape.ts";
 import type { Sink } from "./sinks.ts";
 
@@ -62,6 +63,36 @@ function deepFreeze<T>(v: T): T {
 }
 
 const isToolOutcome = (v: unknown): v is ToolOutcome => isObj(v) && (v.ok === true || (v.ok === false && typeof v.error === "string"));
+
+/**
+ * Sealed-text arguments, taken out of the action before anything is checked or recorded. The copy that is checked,
+ * signed and stored holds each one's seal (screen.ts); `plain` holds the strings, for the tool alone. A sealed-text
+ * argument that is not a string becomes null in the recorded copy, which the clamps refuse.
+ */
+function sealAction(m: Mandate, action: unknown): { recorded: unknown; plain: Record<string, string> } {
+  const plain: Record<string, string> = {};
+  if (!isObj(action) || typeof action.tool !== "string" || !Object.hasOwn(m.tools, action.tool) || !isObj(action.args)) return { recorded: action, plain };
+  const rules = Object.entries(m.tools[action.tool]!.args).filter(([k, r]) => r.type === "sealed_text" && Object.hasOwn(action.args as object, k));
+  if (!rules.length) return { recorded: action, plain };
+  const args: Record<string, unknown> = { ...action.args };
+  for (const [k, r] of rules) {
+    const v = args[k];
+    if (typeof v !== "string" || r.type !== "sealed_text") {
+      args[k] = null;
+      continue;
+    }
+    const offer = r.offer_arg !== undefined && Number.isSafeInteger(args[r.offer_arg]) ? (args[r.offer_arg] as number) : null;
+    args[k] = sealText(v, r.withhold_cap === true ? { cents: m.limits.max_spend_cents, offer } : null);
+    plain[k] = v;
+  }
+  return { recorded: { ...action, args }, plain };
+}
+
+/**
+ * The action as the harness will check and record it: every sealed-text argument replaced by its seal. An approver of
+ * a tool that takes sealed text signs this form (approve(mandate, sealedForm(mandate, action), ...)), not the text.
+ */
+export const sealedForm = (m: Mandate, action: Action): Action => recordable(sealAction(m, action).recorded) as Action;
 
 const refusal = (a: Authorization): string => {
   const c = a.checks.find((x) => x.blocking && !x.pass);
@@ -135,7 +166,8 @@ export class Harness {
 
   async call(action: Action, execute: Executor, opts: { approval?: Approval } = {}): Promise<CallResult> {
     if (this.#halted) throw this.#stopped();
-    const recorded = recordable(action);
+    const sealed = sealAction(this.mandate, action);
+    const recorded = recordable(sealed.recorded);
     const approval = opts.approval === undefined ? null : recordable(opts.approval);
     const auth = await this.#exclusive(() => this.#authorize(recorded, approval));
     if (auth.result === "FAIL") {
@@ -144,7 +176,7 @@ export class Harness {
     }
     const a = recorded as Action;
     const started_at = this.#clock().toISOString();
-    const ran = await this.#run(a, execute);
+    const ran = await this.#run(a, execute, sealed.plain);
     const outcome = await this.#exclusive(() => this.#record(a, auth, started_at, ran));
     if (ran.status === "OK") return { ok: true, output: ran.output, authorization: auth, outcome };
     return { ok: false, error: ran.message, authorization: auth, outcome, halted: outcome.halt !== null };
@@ -213,7 +245,8 @@ export class Harness {
     return receipt;
   }
 
-  async #run(a: Action, execute: Executor): Promise<Ran> {
+  /** `plain`: the text of each sealed argument, which only the tool gets. The receipts and `ctx.action` keep the seal. */
+  async #run(a: Action, execute: Executor, plain: Record<string, string> = {}): Promise<Ran> {
     const ms = this.mandate.limits.timeout_ms;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -225,7 +258,7 @@ export class Harness {
     });
     const work = (async (): Promise<{ value: unknown } | { error: unknown }> => {
       try {
-        return { value: await execute(structuredClone(a.args), { signal: controller.signal, action: structuredClone(a) }) };
+        return { value: await execute({ ...structuredClone(a.args), ...plain }, { signal: controller.signal, action: structuredClone(a) }) };
       } catch (error) {
         return { error };
       }

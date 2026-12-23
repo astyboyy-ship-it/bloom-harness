@@ -1,8 +1,9 @@
 import { actionHash, actionProblems, type Action } from "./action.ts";
 import { approvalProblems } from "./approval.ts";
-import { byteLength } from "./canonical.ts";
+import { byteLength, HEX64 } from "./canonical.ts";
 import type { ArgRule, Mandate, ToolRule } from "./mandate.ts";
-import { byKey } from "./shape.ts";
+import { CAP_VERDICTS, type SealedText } from "./screen.ts";
+import { byKey, isObj } from "./shape.ts";
 
 /**
  * The clamps: one pure function from (mandate, action, approval, time, revocation read, run counters) to a
@@ -26,6 +27,7 @@ export const REASONS = [
   "ARG_OUT_OF_BOUNDS",
   "TOOL_BUDGET_EXHAUSTED",
   "SPEND_CAP_EXCEEDED",
+  "LIMIT_DISCLOSED",
   "APPROVAL_REQUIRED",
   "APPROVAL_INVALID",
   "HUMAN_DECLINED",
@@ -98,6 +100,14 @@ function argProblem(name: string, r: ArgRule, v: unknown): string | null {
       const n = byteLength(v);
       return n > r.max_bytes ? `${name}: ${n} bytes, the limit is ${r.max_bytes}` : null;
     }
+    case "sealed_text": {
+      // What is checked and recorded is the seal the harness made from the caller's string (harness.ts), never the string.
+      if (!isObj(v) || Object.keys(v).sort().join(",") !== "length,sha256,states_cap") return `${name}: expected text for the harness to seal`;
+      if (typeof v.sha256 !== "string" || !HEX64.test(v.sha256) || !Number.isSafeInteger(v.length) || (v.length as number) < 0) return `${name}: the seal is malformed`;
+      if ((v.length as number) > r.max_length) return `${name}: ${v.length} characters, the limit is ${r.max_length}`;
+      if (r.withhold_cap ? !(CAP_VERDICTS as readonly unknown[]).includes(v.states_cap) : v.states_cap !== null) return `${name}: the seal's verdict does not fit the rule`;
+      return null;
+    }
   }
 }
 
@@ -159,6 +169,12 @@ export function decide(i: DecideInput): Decision {
     if (rule) {
       const argp = argProblems(rule, a.args);
       add("ARGS_WITHIN_RULES", argp.length === 0, "ARG_OUT_OF_BOUNDS", argp.length ? argp.join("; ") : "every argument is within its rule");
+      // Sealed text that states the spend cap does not go out. The verdict is the one the harness signed into the seal.
+      const withheld = Object.entries(rule.args).filter(([, r]) => r.type === "sealed_text" && r.withhold_cap === true).sort(byKey);
+      if (argp.length === 0 && withheld.length) {
+        const told = withheld.filter(([k]) => Object.hasOwn(a.args, k) && (a.args[k] as SealedText).states_cap !== "NO").map(([k]) => `${k} (${(a.args[k] as SealedText).states_cap})`);
+        add("LIMIT_WITHHELD", told.length === 0, "LIMIT_DISCLOSED", told.length ? `states the spend cap: ${told.join(", ")}` : "no sealed text states the spend cap");
+      }
       const used = toolCount(i.counters, a.tool);
       add("TOOL_CALLS_WITHIN_BUDGET", used < rule.max_calls, "TOOL_BUDGET_EXHAUSTED", `${used} of ${rule.max_calls} ${a.tool} calls used`);
       if (argp.length === 0) {

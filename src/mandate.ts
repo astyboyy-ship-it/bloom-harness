@@ -14,7 +14,13 @@ export type ArgRule =
   | { type: "integer"; min: number; max: number; optional?: boolean }
   | { type: "boolean"; optional?: boolean }
   /** Any plain JSON value up to max_bytes of canonical JSON, for structured arguments the rules cannot describe. */
-  | { type: "json"; max_bytes: number; optional?: boolean };
+  | { type: "json"; max_bytes: number; optional?: boolean }
+  /**
+   * Text the receipts must not hold. The caller passes a string; the receipt holds its SHA-256 and length (screen.ts).
+   * With withhold_cap the harness also signs whether the text states limits.max_spend_cents, and refuses the call
+   * when it does (LIMIT_DISCLOSED). offer_arg names the integer argument holding the amount the same call offers.
+   */
+  | { type: "sealed_text"; max_length: number; withhold_cap?: boolean; offer_arg?: string; optional?: boolean };
 
 export type ToolRule = {
   /** Every argument the tool may receive. An argument not listed is refused; use {} for a tool without arguments. */
@@ -115,8 +121,15 @@ function argRuleProblems(p: string[], r: unknown, path: string): void {
       fields(p, r, path, ["type", "max_bytes", "optional"], ["type", "max_bytes"]);
       if (has("max_bytes") && !int(r.max_bytes, 1, MAX_ACTION_BYTES)) p.push(`${path}.max_bytes: expected a whole number from 1 to ${MAX_ACTION_BYTES}`);
       return;
+    case "sealed_text":
+      fields(p, r, path, ["type", "max_length", "withhold_cap", "offer_arg", "optional"], ["type", "max_length"]);
+      if (has("max_length") && !int(r.max_length, 0, MAX_STRING)) p.push(`${path}.max_length: expected a whole number from 0 to ${MAX_STRING}`);
+      if (has("withhold_cap") && typeof r.withhold_cap !== "boolean") p.push(`${path}.withhold_cap: expected true or false`);
+      if (has("offer_arg") && (typeof r.offer_arg !== "string" || !ARG_NAME.test(r.offer_arg))) p.push(`${path}.offer_arg: expected an argument name`);
+      if (has("offer_arg") && r.withhold_cap !== true) p.push(`${path}.offer_arg: only read with withhold_cap`);
+      return;
     default:
-      p.push(`${path}.type: expected "string", "integer", "boolean" or "json"`);
+      p.push(`${path}.type: expected "string", "integer", "boolean", "json" or "sealed_text"`);
   }
 }
 
@@ -137,6 +150,11 @@ function toolRuleProblems(p: string[], r: unknown, path: string): void {
       for (const n of names) {
         if (!ARG_NAME.test(n)) p.push(`${path}.args.${n}: not a valid argument name`);
         argRuleProblems(p, r.args[n], `${path}.args.${n}`);
+        const rule = r.args[n];
+        if (isObj(rule) && rule.type === "sealed_text" && typeof rule.offer_arg === "string") {
+          const o = Object.hasOwn(r.args, rule.offer_arg) ? r.args[rule.offer_arg] : undefined;
+          if (!isObj(o) || o.type !== "integer") p.push(`${path}.args.${n}.offer_arg: must name an integer argument of this tool`);
+        }
       }
     }
   }
